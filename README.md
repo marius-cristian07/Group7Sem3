@@ -1,49 +1,93 @@
 # SmartOffice · Group 7
 
+## Stage 5 · Sitting reminders and the USB Pico
+
+The backend tracks **time at sitting height while claimed** from compatible fresh observations, including polls between stored history samples. PostgreSQL migration 005 stores one open episode per claim and one reminder per episode and sequence. A pending event’s expiry follows the latest valid reading by five seconds. Standing, movement, active faults, unknown/stale/offline telemetry, changed preferences and release end the episode. A short press acknowledges it for that episode. A long press schedules another reminder ten minutes later if sitting continues. The normal user limit is 45 minutes.
+
+### Run the current physical setup on Windows
+
+1. In PowerShell, open the repository directory. Connect the Pico W's own micro-USB port to the laptop with a data cable. The SWD Debug Probe can stay attached.
+2. Run the following commands. Provisioning preserves an existing matching device identity and token. It upgrades the old local profile to localhost and adds `serial_port`. For a new installation, use the actual discovered desk ID.
+
+~~~powershell
+python tools/configure.py
+docker compose up -d --build --wait
+docker compose exec -T backend python seed_demo.py
+python tools/provision_device.py physical picobricks cd:fb:1a:53:fb:e6 http://localhost:8000
+python -m venv .local/usb-venv
+& .local/usb-venv/Scripts/python.exe -m pip install pyserial==3.5
+powershell -ExecutionPolicy Bypass -File embedded/build.ps1
+~~~
+
+3. Flash via SWD with the following commands. Alternatively hold BOOTSEL while connecting the Pico's own USB cable, release it when RPI-RP2 appears, and copy `.local/firmware/smartoffice.uf2` to that drive. The firmware embeds the public device ID. The bearer token stays in the laptop's ignored physical profile.
+
+~~~powershell
+$ocd = Join-Path $env:USERPROFILE '.pico-sdk/openocd/0.12.0+dev'
+& "$ocd/openocd.exe" -s "$ocd/scripts" -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c "adapter speed 1000" -c "program .local/firmware/smartoffice.elf verify reset exit"
+~~~
+
+4. List the ports, then start the bridge and leave that terminal running. On this kit, the Pico CDC port is COM10 (USB 2E8A:000A) and the probe is COM9 (2E8A:000C). Windows Device Manager also lists them under **Ports (COM & LPT)**. Automatic selection requires exactly one Pico CDC port. Set `serial_port` to the desired COM name in `.local/physical.json`, or append `--port COM10` to the bridge command. Close other serial monitors before starting it.
+
+~~~powershell
+& .local/usb-venv/Scripts/python.exe -m serial.tools.list_ports -v
+& .local/usb-venv/Scripts/python.exe tools/usb_bridge.py
+~~~
+
+5. In another terminal run `docker compose exec -T backend python -m src.device_admin status picobricks`. A recent heartbeat proves a round trip through the actual board. Issue diagnostics with the following commands. Keep a manager's dashboard visible for the dashboard warning receipt. On yellow, hold GP10 for at least one second and release to snooze. During red, look for the red LED and buzzer pulsing together and tap GP10 briefly to cancel. Compare the printed Pico event IDs with the database rows.
+
+~~~powershell
+docker compose exec -T backend python -m src.device_admin diagnostic cd:fb:1a:53:fb:e6 diagnostic_nudge 120
+docker compose exec -T backend python -m src.device_admin diagnostic cd:fb:1a:53:fb:e6 diagnostic_warning 120
+docker compose exec -T database psql -U smartoffice -d smartoffice -c "select event_id,kind,delivered_at,response,response_at from events where audience='pico' order by created_at desc limit 6"
+~~~
+
+6. For the one-minute demo, open http://localhost:5173 and sign in as the claimant of DESK 4486, or claim the available desk when fresh and seated. Save the original preferences, set **Sitting limit (minutes)** to **1**, save and watch the timer. After 60 seconds of uninterrupted sitting, confirm yellow and a delivered sitting reminder. With the bridge running, unplug only the Pico's USB data cable for at least eight seconds. Check status for offline, then reconnect. Confirm online, the same event ID and one original delivery timestamp. Tap once to acknowledge, check the dashboard feedback, and restore the original settings. Release the desk only if claimed for the demo.
+
+### Architecture and serial contract
+
+The Pico and its laptop bridge form one presentation client. The bridge calls the existing scoped HTTP endpoints on localhost. FastAPI extracts identity, services make timing and response decisions, and repositories handle PostgreSQL transactions. The mock continues to use the same HTTP contract. USB CDC carries newline-delimited ASCII JSON arrays of at most 256 bytes. Debug messages go to the laptop log. The firmware polls the debounced button independently of HTTP.
+
+The host sends `["ping",nonce]` and checks the board's fresh 16-hex-digit challenge response and configured identity before each eligible heartbeat. Events are polled every second, heartbeats every two seconds and retry delays grow to five seconds. The bridge fetches the highest-priority event, subtracts elapsed fetch time and sends `["sync",nonce,event_id,kind,ttl_ms_string]`. An empty ID, idle kind and zero TTL clear the outputs. The board answers `["pico",nonce,device_id,event_id,action]`, using empty trailing fields for idle. It reports delivery after activating the outputs and retries button actions with their original IDs. The bridge forwards actual board responses and confirms a terminal HTTP result with `["commit",event_id,action]`. Partial frames are buffered and malformed or oversized lines discarded. Reopening the port starts a fresh handshake and fetch. The backend's six-second lease bounds offline detection.
+
+### Stage 5 acceptance record · 2 December 2026
+
+The Stage 5 checkpoint review corrected malformed snapshot handling in the USB bridge. Invalid JSON field types now preserve the current output until its expiry and allow the next poll to retry. All six bridge tests passed after the fix.
+
+**Software.** The Stage 4 review checkpoint is `7058a67`. Its review reran 27 backend, five React and six integration tests. At revision 005, 27 backend tests, nine React tests, eight PostgreSQL/integration tests, five USB bridge tests and the production frontend build passed locally. Alembic reported no drift. The populated 004 → 005 upgrade retained the prior desks, observations, users, sessions, claims and diagnostic event.
+
+- The controllable-clock gate used the same monitoring, account and device services as the app and a private PostgreSQL schema. At 44:59 there was no nudge. At 45:00 the worker created one. Recreated workers and duplicate polls preserved its ID. Repeated snoozes yielded one new sequence each after exactly ten minutes. A duplicate response preserved the original response time. Acknowledgement suppressed subsequent reminders for the episode.
+- Timely adjacent samples across worker restarts retained continuity. Standing, movement, active faults, unknown data, disappearance, a six-second gap, preference changes and release ended the episode and expired outstanding events. Late responses returned HTTP 409. Another viewer received no personal sitting timer.
+- The shipped mock disconnected before its one-minute reminder came due. The worker created event `982dc178-f33a-4fcc-8ea4-988871c824b3` after 60.057 seconds. Reconnecting the mock produced yellow, a delivery receipt and a short-press acknowledgement. The Chrome fleet regression measured ten source-to-render updates from 0.884 to 1.845 seconds and passed hidden-console, outage, disappearance, error replay and restart checks.
+- In the disposable Stage 5 project, temporarily renaming the reminders table and stopping PostgreSQL each returned liveness 200 and readiness 503. Both checks returned 200 after each recovery. The simulator log contained zero PUTs during the Stage 5 API and reminder tests.
+- The isolated Stage 0 HTTP regression settled in 3.07 seconds. Clean and seeded simulators both exited 0 with their expected settings. The shipped fixture SHA-256 remained `081dba7f44b365b0e19affa0914ab4dc1180182de0e354465a6e1e26b781122b`. The USB firmware and RAM bench built locally. The configured-secret scan found no matches in the 86 Git-eligible project files or the 72,192-byte USB UF2.
+
+**Physical USB evidence.** The Pico W on PicoBricks enumerated on COM10 and the Debug Probe on COM9. OpenOCD reported a reset-init option warning, then verified the programmed flash and reset the board. The running firmware answered fresh challenges as `picobricks`. A USB-only build removed Wi-Fi credentials from the active setup. Observations below are from the team operating GP10 and from matching board-generated responses in PostgreSQL. All times here are UTC.
+
+- The team observed GP7 flashing and heard the buzzer pulse with it. A short press canceled warning `9fc84a2d-6512-4aae-9a53-394f22c07f8a`. The first transition failed to show visible yellow. After correcting WS2812 frame timing and reflashing, the team observed yellow. The long press snoozed diagnostic `88a84435-bfa8-4c80-8191-cb44cc4e2b21`. A quick tap acknowledged `045e94f4-508d-4302-83ce-aab87ad0c8af` and the team saw yellow go out.
+- Unplugging the Pico's own cable left the bridge running. The last heartbeat was at 20:32:46.691, offline was observed at 20:32:53.014, and the next board heartbeat arrived at 20:33:03.455. The same nudge `21b7fb71-9961-4684-af41-8ea2f2171903` returned on reconnect with its original 20:31:53.701 delivery timestamp. The team observed yellow go out after pressing GP10. The firmware classified that press as snooze.
+- With a one-minute profile, event `c339a559-3fc6-41fe-be43-03cfa4428bab` came due after 60.964 seconds and the physical long press snoozed it. A diagnostic was displayed ahead of it. In a separate run with diagnostics cleared, `e43d8034-4af2-45c7-8053-3b20fb7a3dea` was created at 60.067 seconds and delivered at 60.614 seconds. The team confirmed visible yellow and its disappearance on a quick tap. The backend recorded acknowledge on the same ID. Both runs restored and re-read the original 720 mm sitting height, 1111 mm standing height and 45-minute limit. The existing claim was preserved.
+
+The final bridge also forwarded a real receipt for four-second nudge `a3116ab9-3809-4da3-81c0-c7a8526d9bf5`. The backend recorded expiry without a button response.
+
+Hosted CI, independent team review and the printed PicoBricks revision are unverified. The ten-minute snooze recurrence was timed with the controlled clock. The physical board was exercised for one-minute delivery and both button durations.
+
 ## Stage 4 · Diagnostic event delivery
 
-**Checkpoint status: software verified; physical acceptance pending.** The USB bench observations below cover yellow, button input and audible output. The configured network flash, heartbeat, simultaneous flashing red and sound, short/long responses linked to backend event IDs, and disconnect/reconnect are pending.
+**At the Stage 4 checkpoint, software was verified and physical acceptance was pending.** The USB bench observations below cover yellow, button input and audible output. The configured network flash, heartbeat, simultaneous flashing red and sound, short/long responses linked to backend event IDs, and disconnect/reconnect were pending at that checkpoint.
 
 Stage 3 checkpoint `4fac541` includes the revised employee desk names and the dashboard without reading history. Its release review reran 27 backend and five frontend tests. The earlier acceptance record is below.
 
-Start the application and seed the accounts using the Stage 3 commands below. From the Git root, provision one binding per desk. These examples use the two clean demo desks and this laptop's current Wi-Fi IPv4 address. A different LAN requires the laptop's address on that network.
-
-~~~powershell
-python tools/provision_device.py physical picobricks cd:fb:1a:53:fb:e6 http://192.168.1.221:8000
-python tools/provision_device.py mock mockunit ee:62:5b:b8:73:1d http://backend:8000
-docker compose --profile mock up -d mock-pico
-~~~
-
-Provisioning generates separate tokens in ignored `.local/physical.json` and `.local/mock.json`. PostgreSQL stores token hashes. Repeating the same binding is safe. A conflicting desk, device or kind is refused. The mock reads its configuration through a read-only mount. To operate it interactively, run `docker compose attach mock-pico`, type `short` or `long` followed by Enter and detach with Ctrl-P then Ctrl-Q.
+The original Stage 4 software checkpoint used Wi-Fi firmware. The current physical setup above uses the USB bridge. Provision the mock independently with `python tools/provision_device.py mock mockunit ee:62:5b:b8:73:1d http://backend:8000` and start it with `docker compose --profile mock up -d mock-pico`. Use `docker compose attach mock-pico` for short/long presses. Detach with Ctrl-P then Ctrl-Q. Both device identities have separate credentials and desk bindings.
 
 **PicoBricks wiring confirmed by the team.** The Pico W drives the active-high red LED on GP7. GP10 uses an internal pull-down with a high pressed level. The buzzer on GP20 uses 1 kHz PWM and zero duty for silence. The single GP6 WS2812 uses RP2040 PIO and RGB (255, 255, 0) for yellow. The supplied OLED is I2C0 on GP4/GP5 at 0x3C. The board revision marking has yet to be recorded.
 
 **USB hardware check.** With the powered board and SWD Debug Probe connected, run `powershell -ExecutionPolicy Bypass -File embedded/bench.ps1`. This loads a separate program into RAM. Look for yellow on the board. A short press starts a five-second red flashing and audible warning. Another press silences it early. From idle tap once to restore yellow. Hold for at least one second and release to clear yellow. A power cycle restores the installed flash image. The probe's own status LED is separate from the GP7 output.
 
-**Run the network firmware.** The Pico W joins a private 2.4 GHz WPA2 network that can reach the laptop. Enter `wifi_ssid` and `wifi_password` locally in `.local/physical.json`. USB can load and debug the program. This application's HTTP transport uses Wi-Fi. Test a laptop or phone on that LAN against `http://192.168.1.221:8000/api/health/ready`. The Pico needs access to TCP 8000 on the private network. Keep the generated header, build and UF2 local because the network build embeds the device credentials.
-
-1. With the installed Windows Pico toolchain, run `powershell -ExecutionPolicy Bypass -File embedded/build.ps1`. The helper selects Pico SDK 2.3.1, pico_w and the installed Arm GNU 15.2.Rel1 toolchain. The UF2 is `.local/firmware/smartoffice.uf2`. A compile check with empty Wi-Fi fields can use `-CompileCheck`. Rebuild with the populated configuration before flashing for network tests.
-2. To install through BOOTSEL, unplug the Pico W's USB, hold BOOTSEL as you plug it into the laptop, then release when RPI-RP2 appears. Copy the configured UF2 to that drive. Alternatively use the connected SWD probe and the following PowerShell commands to install and verify the configured ELF in flash.
-
-   ~~~powershell
-   $ocd = Join-Path $env:USERPROFILE '.pico-sdk/openocd/0.12.0+dev'
-   & "$ocd/openocd.exe" -s "$ocd/scripts" -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c "adapter speed 1000" -c "program .local/firmware/smartoffice.elf verify reset exit"
-   ~~~
-3. Run `docker compose exec -T backend python -m src.device_admin status picobricks`. A fresh UTC heartbeat and `online: true` establish that this board reached the backend. Sign in as a manager and keep the dashboard tab visible.
-4. Send a two-minute reminder, then a warning to the same desk. Each command prints its event IDs. Look for yellow first, then flashing red with sound and a dashboard warning. Short-press the board during red to cancel. The still-active reminder should return. Hold the button at least one second and release to snooze it. Send another nudge and short-press to acknowledge.
-
-   ~~~powershell
-   docker compose exec -T backend python -m src.device_admin diagnostic cd:fb:1a:53:fb:e6 diagnostic_nudge 120
-   docker compose exec -T backend python -m src.device_admin diagnostic cd:fb:1a:53:fb:e6 diagnostic_warning 120
-   docker compose exec -T database psql -U smartoffice -d smartoffice -c "select event_id, audience, delivered_at, response, response_at from events order by created_at desc limit 10"
-   ~~~
-5. With a fresh warning active, disconnect board power including any auxiliary supply. Check device status after six seconds for offline. Restore power before expiry. Verify the same Pico event ID returns and its original delivery timestamp persists. Let a diagnostic expire and check the outputs clear. Hide the dashboard tab, issue another warning and check the dashboard event has no receipt until a manager renders it visibly. Record the event IDs, observed colors and sound, short/long presses, both connectivity transitions, LAN address, board revision, date and observer.
-
 **Checkpoint review.** Console heartbeat and receipt requests now time out after two seconds so a stalled request can be retried. Five frontend tests and the production build passed. Chrome withheld delivery while hidden and received HTTP 200 after visible rendering.
 
 **Software results.** Alembic reported revision 004 without drift. A populated migration preserved desks, observations, errors, users, sessions and claims. 27 backend tests, five frontend tests, six database-backed integration tests and the Vite build passed. The mock process activated yellow and warning outputs in priority order, came back online with the same warning after its lease expired, preserved the delivery timestamp and recorded cancel, snooze and acknowledge. The diagnostic project's simulator recorded zero PUTs. Chrome's controlled hidden-document check withheld the receipt and visible rendering received HTTP 200. Ten measured updates took 1.003–1.206 seconds. The outage, disappearance, replay and restart regression and the isolated Stage 0 HTTP and fixture checks passed.
 
-**Physical evidence.** The network firmware compiled into a 780,288-byte UF2 in the compile check. OpenOCD detected both cores via the Debug Probe and loaded 8,992 bytes of test code into RAM. The running board reported seven completed GP10 presses at the first counter check. The team observed the yellow light on a tap, then yellow going out and an audible buzzer on the next tap. The network firmware flash, physical HTTP delivery and physical offline/reconnect gate require separate verification. Hosted CI and team review are pending.
+**Physical evidence.** The network firmware compiled into a 780,288-byte UF2 in the compile check. OpenOCD detected both cores via the Debug Probe and loaded 8,992 bytes of test code into RAM. The running board reported seven completed GP10 presses at the first counter check. The team observed the yellow light on a tap, then yellow going out and an audible buzzer on the next tap. At this checkpoint the direct Wi-Fi firmware flash and physical HTTP delivery were unverified. The subsequent USB transport checks are recorded in Stage 5. Hosted CI and team review are pending.
 
 ## Stage 3 · Identity and ownership
 
@@ -105,6 +149,7 @@ docker compose exec -T backend alembic current
 docker compose exec -T backend alembic check
 docker compose exec -T backend python -m pytest -q tests
 docker compose cp tests/integration backend:/tmp/integration
+docker compose cp tools/mock-pico/main.py backend:/tmp/integration/mock_pico.py
 docker compose exec -T backend python -m pytest -q /tmp/integration
 docker compose exec -T frontend npm test -- --run
 docker compose exec -T frontend npm run build
@@ -144,7 +189,7 @@ docker compose exec backend alembic current
 
 Open the [desk monitor](http://localhost:5173) or [desk API](http://localhost:8000/api/desks). The dashboard shows the desk ID, observed height in mm and observation time in UTC. The clean simulator starts with two desks. One backend worker reads the first sorted ID, using one timeout-bound HTTP client. It waits two seconds between polls. Each successful observation updates the latest desk and inserts its reading in one PostgreSQL transaction. Browser refreshes read saved data through the Vite proxy.
 
-**Runtime and configuration.** PostgreSQL and the simulator use internal Compose DNS. Only Vite (5173) and FastAPI (8000) publish host ports. Override `FRONTEND_PORT` and `BACKEND_PORT` for parallel projects. `.env.example` lists the database settings, simulator URL and key, application secret reserved for later stages, and optional Pico address. Credentials belong in the ignored `.env` and `.local/api_keys.json`. The backend constructs its connection URL from separate values. When entering a password with literal dollar signs in a Compose env file, enclose the value in single quotes.
+**Runtime and configuration.** PostgreSQL and the simulator use internal Compose DNS. Only Vite (5173) and FastAPI (8000) publish host ports. Override `FRONTEND_PORT` and `BACKEND_PORT` for parallel projects. `.env.example` lists the database settings, simulator URL and key, application secret and host ports. Credentials belong in the ignored `.env` and `.local/api_keys.json`. The backend constructs its connection URL from separate values. When entering a password with literal dollar signs in a Compose env file, enclose the value in single quotes.
 
 **Migration 001.** `desks` stores identity, grid coordinates, configured 680–1320 mm limits and the latest telemetry. `desk_readings` stores the observation timestamp, source state, four safety flags and counters. Each reading references its desk. Coordinates are unique and readings are indexed by desk ID and observation time. The initial generation is 1. Baseline posture is reserved for Stage 2. `status` currently carries the vendor status. The API also returns a top-level `monitoring` value of `starting`, `online` or `degraded`. An empty database returns HTTP 200 with `items: []`.
 
@@ -176,6 +221,7 @@ docker compose exec -T backend alembic current
 docker compose exec -T backend alembic check
 docker compose exec -T backend python -m pytest -q tests
 docker compose cp tests/integration backend:/tmp/integration
+docker compose cp tools/mock-pico/main.py backend:/tmp/integration/mock_pico.py
 docker compose exec -T backend python -m pytest -q /tmp/integration
 docker compose exec -T frontend npm run build
 ~~~
@@ -380,37 +426,6 @@ PUT .../ee:62:5b:b8:73:1d/state {"position_mm":1500} -> 200 {"position_mm":1320}
 - All seven unmodified vendor files matched the ZIP byte for byte, including the MIT license and fixture. The nine-file vendor inventory contained no nested repository or bundled config. The publishable files passed a scan for the ZIP's demo keys and the generated local key.
 - The installed Raspberry Pi SDK's stock blink example compiled for `pico_w` and produced `blink.uf2` (522,752 bytes) in a temporary build. The laptop also served `/probe.txt` on its own interface at port 8000 and read the expected marker over HTTP. Physical observations are recorded separately below.
 
-## Physical Pico W · pending
+## Stage 0 physical evidence
 
-Use the actual kit, its revision-specific course pinout, the course blink/buzzer example, and a USB data cable. The supplied materials do not include that pinout or example. Fill in the inventory as measurements are made. Record a component as missing if the kit lacks it and identify the replacement required before Stage 4.
-
-| Item | To record from the physical kit | Status |
-| --- | --- | --- |
-| Pico W and accessory board | Model and revision printed on each board, course pinout filename/revision | Pending |
-| Yellow output | LED type, GPIO(s) or bus/address, channel(s), active polarity, observed yellow | Pending |
-| Red output | GPIO or bus/channel, active polarity, observed red flash | Pending |
-| Buzzer | Part/type (active or passive), GPIO/driver, active level or PWM frequency, audible on/off | Pending |
-| Button | GPIO, pull-up/down, idle and pressed levels, press/release observation | Pending |
-| Toolchain | Host build used Pico SDK 2.3.1, Arm GNU Toolchain 15.2.Rel1 (GCC 15.2.1), CMake 4.3.4, Ninja 1.13.2, picotool 2.3.1 | Build passed; record versions on the flashing machine |
-| Test LAN | LAN label, 2.4 GHz Wi-Fi mode, laptop and Pico IPv4, time, board HTTP status/body and laptop access line | Pending |
-
-### 1. Verify the accessory board
-
-1. With USB disconnected, match the board revision and header orientation to the course pinout. Trace each LED channel, buzzer and button to its GP number and ground. Record GP numbers separately from physical header numbers. For an addressable LED record its data GPIO and color order. For an RGB LED record common anode/cathode. Use the course driver's wiring and drive levels.
-2. Open the **course** blink/buzzer project in its configured Pico SDK environment. Select `pico_w`. Set the example's pin definitions, polarities and buzzer drive to the verified inventory. Build the course example from its root with `cmake -S . -B build-stage0 -DPICO_BOARD=pico_w` followed by `cmake --build build-stage0`, or select its existing Pico extension build preset. Record the SDK, compiler and generated UF2 filename.
-3. Hold BOOTSEL while plugging in the Pico W over USB, release it when the `RPI-RP2` drive appears, and copy the example's UF2 to that drive. After restart, use the example to flash the accessory red output, then display yellow (both red and green for an RGB LED). Record each observed color. Switch the buzzer on and off using the example's active-buzzer output or its passive-buzzer PWM setting. Record whether it starts and stops audibly.
-4. Use the course button example/input diagnostic with the recorded pull configuration. Read idle, hold the button, then release it. Record all three levels and the corresponding serial output or indicator transition. Attach the observations, witness and date. The onboard LED blink build establishes host toolchain readiness only.
-
-### 2. Verify Pico-to-laptop HTTP
-
-1. Connect the laptop to an approved 2.4 GHz test LAN that allows peer traffic. Find its Wi-Fi adapter's IPv4 address with `ipconfig` (Windows), `ip -4 addr` (Linux), or Network settings (macOS). Substitute that numeric address for `LAPTOP_IP` below. Use an isolated directory containing only the marker file.
-2. From the SmartOffice Git root run the following in a terminal and leave the server running. Allow inbound TCP 8000 on the test/private network if the laptop firewall prompts.
-
-~~~sh
-python -c "from pathlib import Path; p=Path('.local/lan-probe'); p.mkdir(parents=True,exist_ok=True); (p/'probe.txt').write_text('smartoffice-stage0-ok\n')"
-python -m http.server 8000 --bind LAPTOP_IP --directory .local/lan-probe
-~~~
-
-3. In the course Pico W HTTP client example, set the Wi-Fi network and password locally, host to the laptop's numeric IPv4, port to `8000` and GET path to `/probe.txt`. Use plain HTTP for this marker. If the kit supplies only a blink example, use a local full copy of Raspberry Pi's `pico-examples` matched to your installed SDK. In `pico_w/wifi/http_client/picow_http_client.c` set `HOST` to the laptop IP and `URL_REQUEST` to `"/probe.txt"`. Set `req1.port = 8000;` before the first synchronous request. Retain its header/body print callbacks and that single request, then proceed to the result check and cleanup. Remove the example's repeat, asynchronous and TLS requests from this diagnostic copy. [Raspberry Pi HTTP client example](https://github.com/raspberrypi/pico-examples/tree/master/pico_w/wifi/http_client)
-4. For the Raspberry Pi example, place `set(WIFI_SSID "your-test-SSID" CACHE STRING "")` and `set(WIFI_PASSWORD "your-test-password" CACHE STRING "")` on separate lines in a private local `wifi.cmake` outside Git. From the full examples root configure with `cmake -S . -B build-lan -DPICO_BOARD=pico_w -DPICO_STDIO_USB=1 -C /absolute/path/to/wifi.cmake`, then run `cmake --build build-lan --target picow_http_client`. Keep the resulting UF2 and CMake cache local. Flash `build-lan/pico_w/wifi/http_client/picow_http_client.uf2` via BOOTSEL. With the course example, build and flash its corresponding client target instead.
-5. Open the board's USB serial console (115200 baud for the course serial monitor), reset the board, and let it join the same LAN. Capture `HTTP/1.0 200 OK` and `smartoffice-stage0-ok` at the board and `GET /probe.txt HTTP/1.x` with status 200 from the board's address at the laptop. If serial enumeration misses boot output, leave the monitor attached and repeat the request. Record the network label, both addresses, time and the two matching observations. If the LAN isolates clients, repeat on an approved non-isolated LAN. Stop the laptop server with Ctrl+C. Leave this gate pending until the board supplies the evidence.
+The original Stage 0 LAN probe and direct board-to-host Wi-Fi HTTP test were never witnessed. The team's USB transport decision supersedes that path. Current wiring, USB setup and observations appear above. The PicoBricks revision marking is still unrecorded.

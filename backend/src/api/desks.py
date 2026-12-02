@@ -36,7 +36,13 @@ class ReadingList(BaseModel):
     items: list[Reading]
 
 
+class SittingView(BaseModel):
+    seconds: int
+    reminder: Literal["pending", "delivered", "acknowledge", "snooze"] | None
+
+
 class DeskView(TelemetryView):
+    sitting: SittingView | None
     desk_id: str
     name: str
     zone: str

@@ -30,14 +30,19 @@ void init_outputs() {
     pio_sm_put_blocking(pio0,sm,0);
 }
 
-void indicate(Output output, uint64_t now) {
+void indicate(Output output, uint64_t now, bool restart) {
     static Output previous = Output::idle;
     static uint64_t start = 0;
-    if (previous != output) {
-        start = now;
-        pio_sm_put_blocking(pio0,sm,output == Output::yellow ? 0xffff0000u : 0);
-        previous = output;
+    if (restart || previous != output) start = now;
+    if ((previous == Output::yellow) != (output == Output::yellow)) {
+        // One pixel consumes the first 24 bits after a reset. Separate color
+        // changes by the 30 us transmission and the WS2812 reset-low interval.
+        static uint64_t next_write_us = 0;
+        busy_wait_until(from_us_since_boot(next_write_us));
+        pio_sm_put_blocking(pio0, sm, output == Output::yellow ? 0xffff0000u : 0);
+        next_write_us = time_us_64() + 350;
     }
+    previous = output;
     bool alert = output == Output::warning && (now-start)%600 < 300;
     gpio_put(red, alert);
     pwm_set_gpio_level(buzzer, alert ? 500 : 0);

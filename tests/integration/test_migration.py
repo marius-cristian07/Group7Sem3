@@ -69,6 +69,16 @@ def test_upgrade_preserves_stage1_identity_and_history():
         with isolated.connect() as conn:
             assert snapshot(conn) == before
             assert conn.scalar(text("select version_num from alembic_version")) == "004"
+        tables += ("events", "pico_devices", "console_presence", "console_receipts")
+        with isolated.begin() as conn:
+            conn.execute(text("""INSERT INTO events(event_id,desk_id,kind,audience,group_id,created_at,expires_at)
+                VALUES (gen_random_uuid(),'legacy-0','diagnostic_nudge','pico',gen_random_uuid(),now(),now())"""))
+            before = snapshot(conn)
+        subprocess.run(["alembic","upgrade","005"],check=True,env=env)
+        with isolated.connect() as conn:
+            assert snapshot(conn) == before
+            assert conn.scalar(text("select version_num from alembic_version")) == "005"
+            assert conn.scalar(text("select count(*) from sitting_episodes")) == 0
     finally:
         isolated.dispose()
         with admin.begin() as conn:

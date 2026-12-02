@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, text, BigInteger, DateTime, ForeignKey, Index, UniqueConstraint
+from sqlalchemy import ForeignKeyConstraint, CheckConstraint, text, BigInteger, DateTime, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -103,7 +103,7 @@ class Event(Base):
     kind: Mapped[str]
     audience: Mapped[str]
     command_id: Mapped[UUID | None]
-    reminder_id: Mapped[UUID | None]
+    reminder_id: Mapped[UUID | None] = mapped_column(ForeignKey("reminders.reminder_id"), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -138,3 +138,34 @@ class DeskClaim(Base):
     claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     interpretation_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SittingEpisode(Base):
+    __tablename__ = "sitting_episodes"
+    __table_args__ = (
+        Index("uq_open_episode", "claim_id", unique=True, postgresql_where=text("ended_at IS NULL")),
+        UniqueConstraint("episode_id", "claim_id", name="uq_episode_claim"),
+    )
+    episode_id: Mapped[UUID] = mapped_column(primary_key=True)
+    claim_id: Mapped[UUID] = mapped_column(ForeignKey("desk_claims.claim_id"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_valid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    end_reason: Mapped[str | None]
+
+
+class Reminder(Base):
+    __tablename__ = "reminders"
+    __table_args__ = (
+        ForeignKeyConstraint(["episode_id", "claim_id"], ["sitting_episodes.episode_id", "sitting_episodes.claim_id"]),
+        UniqueConstraint("episode_id", "seq", name="uq_reminder_sequence"),
+    )
+    reminder_id: Mapped[UUID] = mapped_column(primary_key=True)
+    episode_id: Mapped[UUID]
+    claim_id: Mapped[UUID]
+    seq: Mapped[int]
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    response: Mapped[str | None]
+    response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

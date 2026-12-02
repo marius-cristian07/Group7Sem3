@@ -1,70 +1,141 @@
 #include "device.hpp"
+#include "pico/stdio_usb.h"
+#include "pico_local.h"
+#define JSMN_STRICT
+#include "jsmn.h"
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
-static Event current, pressed;
-static char pending_id[37]{}, delivered[37]{};
-static const char *pending_action=nullptr;
+using View = std::string_view;
+static Event current;
+static char pressed_id[37]{}, action_id[37]{}, delivered_id[37]{};
+static const char *button_action = "";
 
 static void tick() {
-    uint64_t now=millis();
-    if (current.deadline<=now) current={};
-    indicate(current.output,now);
-    int press=button_press(now);
-    if (press==3) pressed=current;
-    if ((press==1 || press==2) && pressed.id[0] && !strcmp(pressed.id,current.id) && !pending_action) {
-        if (current.output==Output::yellow) pending_action=press==2?"snooze":"acknowledge";
-        if (current.output==Output::warning && press==1) pending_action="cancel";
-        if (pending_action) {
-            strcpy(pending_id,current.id);
-            printf("Unconfirmed %s %s\n",pending_action,pending_id);
-        }
+    const auto now = millis();
+    if (now >= current.deadline) current = {};
+    indicate(current.output, now);
+    int press = button_press(now);
+    if (press == 3) strcpy(pressed_id, current.id);
+    if ((press == 1 || press == 2) && current.id[0] && !strcmp(pressed_id, current.id) && !*button_action) {
+        if (current.output == Output::yellow) button_action = press == 2 ? "snooze" : "acknowledge";
+        if (current.output == Output::warning && press == 1) button_action = "cancel";
+        if (*button_action) strcpy(action_id, current.id);
     }
 }
 
-static int respond(const char *id,const char *action) {
-    char body[120];
-    snprintf(body,sizeof(body),"{\"event_id\":\"%s\",\"action\":\"%s\"}",id,action);
-    return http_request("response",body,tick);
+static bool hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+
+static bool valid_id(View id) {
+    if (id.size() != 36) return false;
+    for (size_t i = 0; i < id.size(); ++i) {
+        bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? id[i] != '-' : !hex(id[i])) return false;
+    }
+    return true;
+}
+
+// The bridge sends canonical flat JSON arrays of strings. Check separators too:
+// malformed/truncated frames must never change physical outputs.
+static int fields(const char *line, size_t length, View (&out)[5]) {
+    jsmn_parser parser;
+    jsmn_init(&parser);
+    jsmntok_t tokens[6];
+    int count = jsmn_parse(&parser, line, length, tokens, 6);
+    if (count < 2 || tokens[0].type != JSMN_ARRAY || tokens[0].start != 0 ||
+        tokens[0].end != int(length)) return 0;
+    int pos = 1;
+    for (int i = 1; i < count; ++i) {
+        const auto &t = tokens[i];
+        if (i > 1 && line[pos++] != ',') return 0;
+        if (t.type != JSMN_STRING || t.start != pos + 1) return 0;
+        out[i - 1] = View(line + t.start, t.end - t.start);
+        pos = t.end + 1;
+    }
+    return pos == int(length) - 1 ? count - 1 : 0;
+}
+
+static void frame(const char *line, size_t length) {
+    View f[5];
+    int count = fields(line, length, f);
+    if (count == 3 && f[0] == "commit" && valid_id(f[1])) {
+        if (f[1] == current.id && f[2] == "delivered") strcpy(delivered_id, current.id);
+        if (f[1] == action_id && f[2] == button_action) {
+            button_action = "";
+            action_id[0] = 0;
+        }
+        return;
+    }
+    bool sync = count == 5 && f[0] == "sync";
+    if (!sync && !(count == 2 && f[0] == "ping")) return;
+    if (f[1].size() != 16) return;
+    for (char c : f[1]) if (!hex(c)) return;
+    if (sync) {
+        Event next{};
+        if (!f[2].empty()) {
+            if (!valid_id(f[2]) || f[4].empty() || f[4].size() > 7) return;
+            unsigned ttl = 0;
+            for (char c : f[4]) {
+                if (c < '0' || c > '9') return;
+                ttl = ttl * 10 + unsigned(c - '0');
+            }
+            if (!ttl || ttl > 3600000) return;
+            if (f[3] == "diagnostic_warning") next.output = Output::warning;
+            else if (f[3] == "diagnostic_nudge" || f[3] == "sitting_reminder") next.output = Output::yellow;
+            else return;
+            memcpy(next.id, f[2].data(), 36);
+            next.deadline = millis() + ttl;
+        } else if (f[3] != "idle" || f[4] != "0") return;
+        bool changed = strcmp(current.id, next.id) != 0;
+        if (changed) {
+            delivered_id[0] = 0;
+            pressed_id[0] = 0;
+        }
+        current = next;
+        indicate(current.output, millis(), changed);
+        tick();
+        if (changed && current.output == Output::yellow) sleep_us(350); // Pixel data and latch.
+    }
+    const char *id = "", *action = "";
+    if (sync && current.id[0] && strcmp(current.id, delivered_id)) {
+        id = current.id;
+        action = "delivered";
+    } else if (sync && *button_action) {
+        id = action_id;
+        action = button_action;
+    }
+    printf("[\"pico\",\"%.*s\",\"%s\",\"%s\",\"%s\"]\n",
+           int(f[1].size()), f[1].data(), DEVICE_ID, id, action);
 }
 
 int main() {
-    stdio_init_all(); init_outputs(); init_button();
-    while (!wifi_init()) sleep_ms(1000);
-    uint64_t next_poll=0,next_beat=0;
-    unsigned backoff=1000;
+    init_outputs();
+    init_button();
+    stdio_init_all();
+    char line[256];
+    size_t used = 0;
+    bool discard = false;
     for (;;) {
         tick();
-        uint64_t start=millis();
-        if (!wifi_ready(start) || start<next_poll) { sleep_ms(2); continue; }
-        bool ok=true;
-        if (pending_action) {
-            int status=respond(pending_id,pending_action);
-            ok=status==200 || status==409;
-            if (ok) {
-                printf("%s %s %s\n",status==200?"Confirmed":"Rejected",pending_action,pending_id);
-                pending_action=nullptr;
-            }
+        if (!stdio_usb_connected()) {
+            used = 0;
+            discard = false;
+            current = {};
+            delivered_id[0] = pressed_id[0] = 0;
+            sleep_ms(2);
+            continue;
         }
-        Event next{};
-        if (ok) {
-            uint64_t requested=millis();
-            ok=http_request("events?first=true",nullptr,tick)==200 && decode_event(next,requested);
-            if (ok) current=next;
+        int c = getchar_timeout_us(1000);
+        if (c < 0) continue;
+        if (c == '\n') {
+            if (!discard) frame(line, used);
+            used = 0;
+            discard = false;
+        } else if (used == sizeof(line) || c < 32 || c > 126) {
+            discard = true;
+        } else if (!discard) {
+            line[used++] = char(c);
         }
-        tick();
-        if (ok && current.id[0] && strcmp(delivered,current.id) && !pending_action) {
-            char id[37]; strcpy(id,current.id);
-            // Give the WS2812 time to latch the color before reporting delivery.
-            sleep_us(100);
-            ok=respond(id,"delivered")==200;
-            if (ok) { strcpy(delivered,id); printf("Delivered %s\n",id); }
-        }
-        if (ok && !pending_action && millis()>=next_beat) {
-            ok=http_request("heartbeat","{}",tick)==200;
-            if (ok) next_beat=start+2000;
-        }
-        backoff=ok?1000:(backoff<2500?backoff*2:5000);
-        next_poll=start+backoff;
     }
 }

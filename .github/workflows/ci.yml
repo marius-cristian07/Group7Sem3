@@ -7,6 +7,8 @@ jobs:
       COMPOSE_PROJECT_NAME: smartoffice-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -m pip install pyserial==3.5
+      - run: python3 -m unittest discover -s tests/usb
       - run: python3 tools/configure.py
       - run: docker compose config --quiet
       - run: docker compose up -d --build --wait --wait-timeout 120
@@ -15,6 +17,7 @@ jobs:
       - run: docker compose exec -T backend alembic check
       - run: docker compose exec -T backend python -m pytest -q tests
       - run: docker compose cp tests/integration backend:/tmp/integration
+      - run: docker compose cp tools/mock-pico/main.py backend:/tmp/integration/mock_pico.py
       - run: docker compose exec -T backend python -m pytest -q /tmp/integration
       - run: docker compose exec -T frontend npm run build
       - run: docker compose exec -T frontend npm test -- --run

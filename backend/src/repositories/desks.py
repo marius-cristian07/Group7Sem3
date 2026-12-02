@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.repositories.models import Desk, DeskClaim, DeskError, DeskReading, User
+from src.repositories.models import Desk, DeskClaim, DeskError, DeskReading, User, SittingEpisode, Reminder
+from src.repositories.reminders import ReminderQueries
 
 
 class StorageError(Exception):
@@ -39,12 +40,16 @@ class DeskRepository:
             rows = await session.execute(select(Desk.__table__))
             return [dict(row) for row in rows.mappings()]
 
+    @asynccontextmanager
     async def transition(self, desk_id, generation, state, at):
         async with self._transaction() as session:
             change = dict(available=state != "offline", continuity=state)
             await session.execute(update(Desk).where(Desk.desk_id == desk_id).values(**change))
             session.add(DeskReading(desk_id=desk_id, observed_at=at, generation=generation, **change))
 
+            yield ReminderQueries(session)
+
+    @asynccontextmanager
     async def observe(self, snapshot, at, values, generation, epoch, sample):
         key = snapshot.desk_id
         async with self._transaction() as session:
@@ -60,6 +65,8 @@ class DeskRepository:
                                error_code=c, first_observed_at=at) for t, c in set(snapshot.errors)]
                 await session.execute(insert(DeskError).values(errors).on_conflict_do_nothing())
 
+            yield ReminderQueries(session)
+
     async def _rows(self, statement):
         async with self._transaction() as session:
             return [dict(r) for r in (await session.execute(statement)).mappings()]
@@ -71,10 +78,17 @@ class DeskRepository:
         has_claim = select(viewer_claim.c.claim_id).where(
             viewer_claim.c.user_id == viewer, viewer_claim.c.released_at.is_(None)).exists()
         active_claim = and_(DeskClaim.desk_id == Desk.desk_id, DeskClaim.released_at.is_(None))
+        latest = (select(Reminder.seq, Reminder.response, Reminder.delivered_at)
+                  .where(Reminder.episode_id == SittingEpisode.episode_id)
+                  .order_by(Reminder.seq.desc()).limit(1).lateral())
         return (select(Desk.__table__, DeskClaim.user_id.label("claimant"), User.sit_mm, User.stand_mm,
-                       has_claim.label("viewer_has_claim"))
+                       has_claim.label("viewer_has_claim"), SittingEpisode.started_at, latest.c.seq,
+                       latest.c.response, latest.c.delivered_at)
                 .outerjoin(DeskClaim, active_claim)
-                .outerjoin(User, DeskClaim.user_id == User.user_id))
+                .outerjoin(User, DeskClaim.user_id == User.user_id)
+                .outerjoin(SittingEpisode, and_(SittingEpisode.claim_id == DeskClaim.claim_id,
+                           DeskClaim.user_id == viewer, SittingEpisode.ended_at.is_(None)))
+                .outerjoin(latest, true()))
 
     async def list_desks(self, viewer=None):
         return await self._rows(self._floor(viewer).order_by(Desk.y, Desk.x))

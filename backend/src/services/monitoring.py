@@ -5,30 +5,11 @@ import time
 
 from src.integrations.wifi2ble_client import IntegrationError
 from src.repositories.desks import StorageError
+from src.services.ergonomics import FLAGS, FRESH_FOR, active_fault, classify, observe_sitting
 
 logger = logging.getLogger("uvicorn.error")
-FRESH_FOR = timedelta(seconds=5)
 SAMPLE_EVERY = timedelta(seconds=60)
-FLAGS = ("position_lost", "overload_up", "overload_down", "anti_collision")
 FIELDS = ("height_mm", "speed_mm_s", "source_status", *FLAGS, "activations", "sit_stand_count")
-
-
-def active_fault(row):
-    return row["source_status"] == "Collision" or any(row[f] is True for f in FLAGS)
-
-
-def classify(row, continuity, threshold=1000):
-    if continuity != "fresh":
-        return continuity
-    if row["source_status"] not in ("Normal", "Collision"):
-        return "unknown"
-    if active_fault(row):
-        return "error"
-    if row["height_mm"] is None or row["speed_mm_s"] is None or any(row[f] is None for f in FLAGS):
-        return "unknown"
-    if row["speed_mm_s"]:
-        return "moving"
-    return "standing" if row["height_mm"] >= threshold else "seated"
 
 
 def continuity_at(row, now):
@@ -43,9 +24,15 @@ def desk_view(row, now, viewer=None):
     threshold = (row["sit_mm"] + row["stand_mm"]) / 2 if claimant else 1000
     status = classify(row, continuity, threshold)
     actionable = status in ("seated", "standing")
+    sitting = None
+    if row.get("started_at") and status == "seated" and claimant == viewer:
+        seconds = int((row["last_seen_at"] - row["started_at"]).total_seconds())
+        state = row["response"] or ("delivered" if row["delivered_at"] else "pending")
+        sitting = dict(seconds=seconds, reminder=state if row["seq"] else None)
     telemetry = {key: value for key, value in row.items()
-                 if key not in ("claimant", "viewer_has_claim", "sit_mm", "stand_mm")}
-    return dict(telemetry, continuity=continuity, status=status, active_fault=active_fault(row),
+                 if key not in ("claimant", "viewer_has_claim", "sit_mm", "stand_mm", "started_at",
+                                "seq", "response", "delivered_at")}
+    return dict(telemetry, sitting=sitting, continuity=continuity, status=status, active_fault=active_fault(row),
                 actionable=actionable, claimed_by_me=claimant is not None and claimant == viewer,
                 available_to_claim=bool(row["available"] and actionable and not claimant and not row.get("viewer_has_claim")))
 
@@ -81,17 +68,23 @@ class Monitoring:
         self.diagnostic = message
         self.status = "degraded" if message else "online"
 
+    async def _transition(self, desk_id, generation, state, at):
+        async with self.desks.transition(desk_id, generation, state, at) as db:
+            await observe_sitting(db, desk_id, at, continuity=state)
+
     async def _expire(self, row, at):
         if row["continuity"] == "fresh" and continuity_at(row, at) == "stale":
-            await self.desks.transition(row["desk_id"], row["generation"], "stale", row["last_seen_at"] + FRESH_FOR)
+            await self._transition(row["desk_id"], row["generation"], "stale", row["last_seen_at"] + FRESH_FOR)
             row["continuity"] = "stale"
 
     async def _offline(self, row, at):
         if row["continuity"] != "offline":
-            await self.desks.transition(row["desk_id"], row["generation"], "offline", at)
+            await self._transition(row["desk_id"], row["generation"], "offline", at)
 
     async def _record(self, row, snapshot, at):
-        await self._expire(row, at)
+        # A replacement sample arriving exactly at the boundary proves continuity.
+        if row["last_seen_at"] is not None and at - row["last_seen_at"] > FRESH_FOR:
+            await self._expire(row, at)
         values = {f: getattr(snapshot, f) for f in FIELDS}
         status = classify(values, "fresh")
         values["baseline_posture"] = status if status in ("seated", "standing") else None
@@ -103,21 +96,24 @@ class Monitoring:
             row["last_sample_at"] is None or at - row["last_sample_at"] >= SAMPLE_EVERY
         )
         sample = row["continuity"] != "fresh" or changed or heartbeat or reset
-        await self.desks.observe(snapshot, at, values, row["generation"] + int(reset), self.epoch, sample)
+        async with self.desks.observe(snapshot, at, values, row["generation"] + int(reset), self.epoch, sample) as db:
+            await observe_sitting(db, snapshot.desk_id, at, values)
 
     async def _read(self, row, slots):
         key = row["desk_id"]
         async with slots:
             if not self._due(key):
+                await self._expire(row, self.clock())
                 return "desk read in backoff"
             try:
                 snapshot = await self.source.read_desk(key)
             except IntegrationError as exc:
+                await self._expire(row, self.clock())
                 self._backoff(key)
                 if exc.status == 404:
                     await self._offline(row, self.clock())
                 elif row["continuity"] == "offline":
-                    await self.desks.transition(key, row["generation"], "unknown", self.clock())
+                    await self._transition(key, row["generation"], "unknown", self.clock())
                 return "simulator authentication failed (401)" if exc.status == 401 else str(exc)
             self.retry.pop(key, None)
             await self._record(row, snapshot, self.clock())
@@ -142,10 +138,10 @@ class Monitoring:
         rows = await self.desks.discover(ids, self.last_discovery, self.epoch)
         online = []
         for row in rows:
-            await self._expire(row, self.last_discovery)
             if row["desk_id"] in ids:
                 online.append(row)
             else:
+                await self._expire(row, self.last_discovery)
                 self.retry.pop(row["desk_id"], None)
                 await self._offline(row, self.last_discovery)
         slots = asyncio.Semaphore(2)

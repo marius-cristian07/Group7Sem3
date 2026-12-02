@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import asyncio
 from types import SimpleNamespace
 from datetime import UTC, datetime, timedelta
@@ -44,6 +45,10 @@ class MemoryDesks:
             row["last_discovered_at"] = at
         return await self.list_desks()
 
+    async def active_profile(self, key):
+        return None
+
+    @asynccontextmanager
     async def observe(self, snapshot, at, values, generation, epoch, sample):
         row = self.rows[snapshot.desk_id]
         row.update(values, last_seen_at=at, continuity="fresh", name=snapshot.name, available=True,
@@ -53,9 +58,14 @@ class MemoryDesks:
             row["last_sample_at"] = at
             self.samples.append((snapshot.desk_id, at, "fresh"))
 
+        yield self
+
+    @asynccontextmanager
     async def transition(self, key, generation, state, at):
         self.rows[key].update(continuity=state, available=state != "offline")
         self.samples.append((key, at, state))
+
+        yield self
 
     async def list_desks(self, viewer=None):
         return [r.copy() for r in self.rows.values()]

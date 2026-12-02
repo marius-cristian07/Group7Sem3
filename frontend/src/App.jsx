@@ -86,6 +86,16 @@ export function Dashboard({ session, onLogout }) {
         <div className="page-title"><h1>Office floor plan</h1>
           <span role="status" className={'signal ' + (degraded ? 'warning' : online ? 'online' : '')}>{status}</span>
         </div>
+        {desks.filter(d => d.claimed_by_me).map(d => <section key={d.desk_id} aria-label="Sitting timer">
+          <strong>Time at sitting height while claimed</strong>{' · '}
+          {d.sitting ? Math.floor(d.sitting.seconds / 60) + ' min ' + (d.sitting.seconds % 60) + ' s' : 'No active sitting episode'}
+          {d.sitting?.reminder && <p role="status">{{
+            pending: 'Sitting reminder due. Waiting for the desk device.',
+            delivered: 'Sitting reminder delivered. Tap to acknowledge or hold for one second to snooze.',
+            acknowledge: 'Reminder acknowledged for this sitting episode.',
+            snooze: 'Reminder snoozed for ten minutes.',
+          }[d.sitting.reminder]}</p>}
+        </section>)}
         <EventPanel session={session} desks={desks} />
         {degraded && <p className="notice">{floor.data?.diagnostic || 'Showing the last available desk data.'}</p>}
         {desks.length > 0 && <FloorPlan desks={desks} selected={desk.desk_id} onSelect={setSelected} />}

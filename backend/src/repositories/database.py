@@ -3,7 +3,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.config import database_url
-from src.repositories.models import Desk, DeskReading, DeskError, DeskClaim, LoginSession, User, PicoDevice, Event, ConsolePresence, ConsoleReceipt
+from src.repositories.models import Desk, DeskReading, DeskError, DeskClaim, LoginSession, User, PicoDevice, Event, ConsolePresence, ConsoleReceipt, SittingEpisode, Reminder
 
 
 class Database:
@@ -18,12 +18,12 @@ class Database:
         try:
             async with self.sessions() as session:
                 revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
-                if revision != "004":
+                if revision != "005":
                     return False
                 await session.execute(select(Desk).limit(0))
                 await session.execute(select(DeskReading).limit(0))
                 await session.execute(select(DeskError).limit(0))
-                for model in (User, LoginSession, DeskClaim, PicoDevice, Event, ConsolePresence, ConsoleReceipt):
+                for model in (User, LoginSession, DeskClaim, PicoDevice, Event, ConsolePresence, ConsoleReceipt, SittingEpisode, Reminder):
                     await session.execute(select(model).limit(0))
                 return True
         except SQLAlchemyError:

@@ -79,3 +79,19 @@ it('shows employees a friendly name even before discovery resolves the desk name
   }
   expect(errors).not.toHaveBeenCalled()
 })
+
+it.each([
+  ['pending', 'Waiting for the desk device'],
+  ['delivered', 'Tap to acknowledge'],
+  ['snooze', 'snoozed for ten minutes'],
+  ['acknowledge', 'acknowledged for this sitting episode'],
+])('shows personal sitting time and %s feedback', async (reminder, feedback) => {
+  const desks = [{...data, status:'seated', claimed_by_me:true, sitting:{seconds:125, reminder}}]
+  vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:desks, monitoring:'online'})
+  vi.spyOn(api, 'api').mockResolvedValue({items:[], sit_mm:720, stand_mm:1150, sit_limit_min:45})
+  await act(async () => root.render(<Dashboard session={{role:'employee'}} />))
+  const timer = host.querySelector('[aria-label="Sitting timer"]')
+  expect(timer.textContent).toContain('Time at sitting height while claimed')
+  expect(timer.textContent).toContain('2 min 5 s')
+  expect(timer.textContent).toContain(feedback)
+})

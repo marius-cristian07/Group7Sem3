@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.repositories.desks import StorageError
-from src.repositories.models import ConsolePresence, ConsoleReceipt, DeskClaim, Event, PicoDevice
+from src.repositories.models import ConsolePresence, ConsoleReceipt, DeskClaim, Event, PicoDevice, Reminder
 
 
 class EventRepository:
@@ -45,6 +45,15 @@ class EventQueries:
             stmt = stmt.join(DeskClaim, DeskClaim.desk_id == Event.desk_id).where(
                 DeskClaim.user_id == owner, DeskClaim.released_at.is_(None))
         return list(await self.session.scalars(stmt.order_by(Event.created_at, Event.event_id)))
+
+    async def reminder_for_event(self, event_id):
+        # All writers lock the reminder before its event.
+        return await self.session.scalar(select(Reminder).join(Event, Event.reminder_id == Reminder.reminder_id)
+            .where(Event.event_id == event_id).with_for_update(of=Reminder))
+
+    async def record_reminder_response(self, reminder_id, action, at):
+        values = {"delivered_at": at} if action == "delivered" else {"response": action, "response_at": at}
+        await self.session.execute(update(Reminder).where(Reminder.reminder_id == reminder_id).values(**values))
 
     async def lock_event(self, event_id):
         return await self.session.scalar(select(Event).where(Event.event_id == event_id).with_for_update())

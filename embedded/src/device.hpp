@@ -10,10 +10,6 @@ struct Event {
 };
 inline uint64_t millis() { return time_us_64() / 1000; }
 void init_outputs();
-void indicate(Output output, uint64_t now);
+void indicate(Output output, uint64_t now, bool restart = false);
 void init_button();
 int button_press(uint64_t now); // 3 on debounced press, 1 short or 2 long on release
-bool wifi_ready(uint64_t now);
-bool wifi_init();
-int http_request(const char *path, const char *body, void (*tick)());
-bool decode_event(Event &event, uint64_t started);

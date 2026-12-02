@@ -81,6 +81,7 @@ class Devices:
 
     async def respond(self, eid, action, desk=None, actor=None, cid=None, command=None):
         async with self.repository.transaction() as db:
+            reminder = await db.reminder_for_event(eid)
             event = await db.lock_event(eid)
             if not event:
                 fail(404, "unknown_event")
@@ -92,6 +93,8 @@ class Devices:
             elif event.audience != "pico" or event.desk_id != desk:
                 fail(403, "wrong_audience")
             now = self.clock()
+            if reminder and event.response == action and action in ("snooze", "acknowledge"):
+                return {"event_id":eid, "result":action}
             if now >= event.expires_at:
                 fail(409, "event_expired")
             if event.response and event.response != action:
@@ -100,9 +103,13 @@ class Devices:
                 if actor:
                     await db.receipt(eid, actor.session_id, cid, now)
                 event.delivered_at = event.delivered_at or now
+                if reminder:
+                    await db.record_reminder_response(reminder.reminder_id, action, event.delivered_at)
             elif not actor and action in (("cancel",) if event.kind == WARNING else ("acknowledge","snooze")):
                 if event.response is None:
                     await db.finish_group(event.group_id, action, now)
+                    if reminder:
+                        await db.record_reminder_response(reminder.reminder_id, action, now)
             else:
                 fail(409, "invalid_action")
             return {"event_id":eid,"result":action}
