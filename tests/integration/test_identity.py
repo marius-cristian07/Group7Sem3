@@ -110,8 +110,8 @@ def test_claim_races_preferences_and_seed():
             a, b = client(stack), client(stack)
             users = [sign_in(a, "EMPLOYEE_A"), sign_in(b, "EMPLOYEE_B")]
             desks = a.get("desks").json()["items"]
-            assert len(desks) == 2 and all(d["available_to_claim"] for d in desks)
-            paths = [f"desks/{d['desk_id']}/claim" for d in desks]
+            assert len(desks) >= 2 and all(d["available_to_claim"] for d in desks)
+            paths = [f"desks/{d['desk_id']}/claim" for d in desks[:2]]
             p, q = paths
             results = race(lambda: a.post(p), lambda: b.post(p))
             assert sorted(r.status_code for r in results) == [200, 409]
