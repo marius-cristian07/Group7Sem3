@@ -8,6 +8,10 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, TypeAdapter, Vali
 class IntegrationError(Exception):
     """A source read failed. Messages are safe to publish in logs."""
 
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
 
 DeskId = Annotated[str, StringConstraints(pattern=r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")]
 discovery = TypeAdapter(list[DeskId])
@@ -63,6 +67,7 @@ class Snapshot:
     anti_collision: bool
     activations: int
     sit_stand_count: int
+    errors: tuple[tuple[int, int], ...]
 
 
 class Wifi2BleClient:
@@ -76,7 +81,8 @@ class Wifi2BleClient:
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as exc:
-            raise IntegrationError(f"simulator returned HTTP {exc.response.status_code}") from None
+            code = exc.response.status_code
+            raise IntegrationError(f"simulator returned HTTP {code}", code) from None
         except (httpx.RequestError, ValueError, UnicodeError):
             raise IntegrationError("simulator unavailable or invalid JSON") from None
 
@@ -101,4 +107,5 @@ class Wifi2BleClient:
             overload_down=desk.state.isOverloadProtectionDown,
             anti_collision=desk.state.isAntiCollision, activations=desk.usage.activationsCounter,
             sit_stand_count=desk.usage.sitStandCounter,
+            errors=tuple((error.time_s, error.errorCode) for error in desk.lastErrors),
         )

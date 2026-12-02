@@ -1,43 +1,191 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 import logging
-from datetime import UTC, datetime
+import time
 
 from src.integrations.wifi2ble_client import IntegrationError
 from src.repositories.desks import StorageError
 
 logger = logging.getLogger("uvicorn.error")
+FRESH_FOR = timedelta(seconds=5)
+SAMPLE_EVERY = timedelta(seconds=60)
+FLAGS = ("position_lost", "overload_up", "overload_down", "anti_collision")
+FIELDS = ("height_mm", "speed_mm_s", "source_status", *FLAGS, "activations", "sit_stand_count")
+
+
+def active_fault(row):
+    return row["source_status"] == "Collision" or any(row[f] is True for f in FLAGS)
+
+
+def classify(row, continuity):
+    if continuity != "fresh":
+        return continuity
+    if row["source_status"] not in ("Normal", "Collision"):
+        return "unknown"
+    if active_fault(row):
+        return "error"
+    if row["height_mm"] is None or row["speed_mm_s"] is None or any(row[f] is None for f in FLAGS):
+        return "unknown"
+    if row["speed_mm_s"]:
+        return "moving"
+    return "standing" if row["height_mm"] >= 1000 else "seated"
+
+
+def continuity_at(row, now):
+    if row["continuity"] == "fresh" and now - row["last_seen_at"] >= FRESH_FOR:
+        return "stale"
+    return row["continuity"]
+
+
+def desk_view(row, now):
+    continuity = continuity_at(row, now)
+    status = classify(row, continuity)
+    return dict(row, continuity=continuity, status=status, active_fault=active_fault(row),
+                actionable=status in ("seated", "standing"))
+
+
+class UnknownDesk(Exception):
+    pass
 
 
 class Monitoring:
-    def __init__(self, source, desks, clock=lambda: datetime.now(UTC)):
+    def __init__(self, source, desks, clock=lambda: datetime.now(UTC), monotonic=time.monotonic,
+                 epoch="initial"):
         self.source = source
         self.desks = desks
         self.clock = clock
+        self.monotonic = monotonic
+        self.epoch = epoch
         self.status = "starting"
+        self.last_discovery = None
+        self.diagnostic = None
+        self.retry = {}
+
+    def _backoff(self, key):
+        previous, _ = self.retry.get(key, (0, 0))
+        delay = min(5, max(1, previous * 2))
+        self.retry[key] = (delay, self.monotonic() + delay)
+
+    def _due(self, key):
+        return self.monotonic() >= self.retry.get(key, (0, 0))[1]
+
+    def _health(self, message=None):
+        if message and message != self.diagnostic:
+            logger.warning("Desk monitoring degraded: %s", message)
+        self.diagnostic = message
+        self.status = "degraded" if message else "online"
+
+    async def _expire(self, row, at):
+        if row["continuity"] == "fresh" and continuity_at(row, at) == "stale":
+            await self.desks.transition(row["desk_id"], row["generation"], "stale", row["last_seen_at"] + FRESH_FOR)
+            row["continuity"] = "stale"
+
+    async def _offline(self, row, at):
+        if row["continuity"] != "offline":
+            await self.desks.transition(row["desk_id"], row["generation"], "offline", at)
+
+    async def _record(self, row, snapshot, at):
+        await self._expire(row, at)
+        values = {f: getattr(snapshot, f) for f in FIELDS}
+        status = classify(values, "fresh")
+        values["baseline_posture"] = status if status in ("seated", "standing") else None
+        reset = row["source_epoch"] != self.epoch or any(
+            row[k] is not None and values[k] < row[k] for k in ("activations", "sit_stand_count")
+        )
+        changed = any(row[k] != v for k, v in values.items())
+        heartbeat = snapshot.speed_mm_s == 0 and (
+            row["last_sample_at"] is None or at - row["last_sample_at"] >= SAMPLE_EVERY
+        )
+        sample = row["continuity"] != "fresh" or changed or heartbeat or reset
+        await self.desks.observe(snapshot, at, values, row["generation"] + int(reset), self.epoch, sample)
+
+    async def _read(self, row, slots):
+        key = row["desk_id"]
+        async with slots:
+            if not self._due(key):
+                return "desk read in backoff"
+            try:
+                snapshot = await self.source.read_desk(key)
+            except IntegrationError as exc:
+                self._backoff(key)
+                if exc.status == 404:
+                    await self._offline(row, self.clock())
+                elif row["continuity"] == "offline":
+                    await self.desks.transition(key, row["generation"], "unknown", self.clock())
+                return "simulator authentication failed (401)" if exc.status == 401 else str(exc)
+            self.retry.pop(key, None)
+            await self._record(row, snapshot, self.clock())
+            return None
+
+    async def _cycle(self):
+        ids = None
+        if self._due(None):
+            try:
+                ids = set(await self.source.list_desk_ids())
+            except IntegrationError as exc:
+                self._backoff(None)
+                self._health("simulator authentication failed (401)" if exc.status == 401 else str(exc))
+            else:
+                self.retry.pop(None, None)
+                self.last_discovery = self.clock()
+        if ids is None:
+            for row in await self.desks.list_desks():
+                await self._expire(row, self.clock())
+            return
+
+        rows = await self.desks.discover(ids, self.last_discovery, self.epoch)
+        online = []
+        for row in rows:
+            await self._expire(row, self.last_discovery)
+            if row["desk_id"] in ids:
+                online.append(row)
+            else:
+                self.retry.pop(row["desk_id"], None)
+                await self._offline(row, self.last_discovery)
+        slots = asyncio.Semaphore(2)
+        # Finish all tasks before leaving the cycle, including on a storage failure.
+        results = await asyncio.gather(*(self._read(row, slots) for row in online), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+        auth = "simulator authentication failed (401)"
+        if auth in results:
+            self._backoff(None)
+            self._health(auth)
+        else:
+            self._health(next((reason for reason in results if reason), None))
 
     async def poll_once(self):
         try:
-            ids = await self.source.list_desk_ids()
-            if not ids:
-                raise IntegrationError("discovery returned no online desks")
-            snapshot = await self.source.read_desk(min(ids))
-            await self.desks.save(snapshot, self.clock())
-        except (IntegrationError, StorageError) as exc:
-            if self.status != "degraded":
-                logger.warning("Desk monitoring degraded: %s", exc)
-            self.status = "degraded"
-        else:
-            self.status = "online"
+            await self._cycle()
+        except StorageError as exc:
+            self._health(str(exc))
 
     async def run(self):
         while True:
+            start = self.monotonic()
             await self.poll_once()
-            await asyncio.sleep(2)
+            await asyncio.sleep(max(0, 1 - (self.monotonic() - start)))
 
     async def dashboard(self):
-        items = await self.desks.list_desks()
-        for item in items:
-            item["active_fault"] = item["status"] == "Collision" or any(
-                item[flag] for flag in ("position_lost", "overload_up", "overload_down", "anti_collision")
-            )
-        return {"items": items, "monitoring": self.status}
+        rows = await self.desks.list_desks()
+        now = self.clock()
+        interrupted = self.last_discovery is not None and now - self.last_discovery >= FRESH_FOR
+        return dict(items=[desk_view(row, now) for row in rows],
+                    monitoring="degraded" if interrupted else self.status, diagnostic=self.diagnostic,
+                    last_discovery_at=self.last_discovery)
+
+    async def detail(self, key):
+        row = await self.desks.desk(key)
+        if row is None:
+            raise UnknownDesk()
+        return desk_view(row, self.clock())
+
+    async def history(self, key, limit):
+        if await self.desks.desk(key) is None:
+            raise UnknownDesk()
+        rows = await self.desks.history(key, limit)
+        return {"items": [dict(row, status=classify(row, row["continuity"])) for row in rows]}
+
+    async def errors(self, key, limit):
+        return {"items": await self.desks.errors(key, limit)}

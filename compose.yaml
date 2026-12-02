@@ -51,6 +51,7 @@ services:
       DB_USER: ${DB_USER:?configure DB_USER}
       DB_PASSWORD: ${DB_PASSWORD:?configure DB_PASSWORD}
       DB_HOST: database
+      SIMULATOR_EPOCH: ${SIMULATOR_EPOCH:-initial}
       SIMULATOR_BASE_URL: ${SIMULATOR_BASE_URL:?configure SIMULATOR_BASE_URL}
       SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:?configure SIMULATOR_API_KEY}
       APP_SECRET: ${APP_SECRET:?configure APP_SECRET}

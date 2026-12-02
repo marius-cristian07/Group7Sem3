@@ -15,19 +15,34 @@ h2 { font-size: 1.35rem; letter-spacing: -.03em; }
 article { background: #fff; border: 1px solid #c9d4c9; border-radius: .75rem; margin-top: 1.8rem; overflow: hidden; }
 .card-title, dl { padding: 1.35rem clamp(1.2rem, 4vw, 2rem); }
 .zone { color: #52635b; background: #eef2e9; padding: .3rem .7rem; border-radius: .3rem; font-size: .85rem; }
-.measurement { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 2rem; background: #edf2e8; padding: 2rem clamp(1.2rem, 4vw, 2rem); }
-.label, dt { color: #50665a; font-size: .9rem; }
-.height { font-size: clamp(3rem, 9vw, 5.7rem); font-weight: 550; letter-spacing: -.065em; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.height small { font-size: .28em; letter-spacing: 0; font-weight: 450; }
-.elevation { position: relative; height: 8rem; border-bottom: 1px solid #758a78; background: repeating-linear-gradient(0deg, transparent 0 23px, #dbe5d7 23px 24px); }
-.table { position: absolute; bottom: 0; width: 78%; left: 11%; }
-.tabletop, .leg { position: absolute; background: #426154; }
-.tabletop { width: 100%; height: 6px; border-radius: 2px; }
-.leg { width: 5px; height: 100%; }
-.left { left: 10%; }
-.right { right: 10%; }
 dl { display: flex; gap: 1rem 4rem; flex-wrap: wrap; margin: 0; }
 dd { margin: .35rem 0 0; font-variant-numeric: tabular-nums; }
 .id { font-family: "IBM Plex Mono", Consolas, monospace; }
 .notice, main > p { margin-top: 1rem; }
-@media (max-width: 460px) { .measurement { grid-template-columns: 1.2fr 1fr; gap: 1rem; } .elevation { height: 5rem; } }
+
+.plan-scroll { margin-top: 1.4rem; overflow-x: auto; border: 2px solid #617c6e; border-radius: .65rem; }
+.plan { display: grid; grid-template-columns: repeat(4, minmax(9rem, 1fr)); gap: 1rem; padding: 1.5rem;
+  min-width: 46rem; min-height: 12rem; align-content: start; background-color: #e8eee5;
+  background-image: linear-gradient(#ced9cd 1px, transparent 1px), linear-gradient(90deg, #ced9cd 1px, transparent 1px);
+  background-size: 24px 24px; }
+.desk-tile { font: inherit; text-align: left; color: inherit; border: 1px solid #96aa9a; border-radius: .45rem;
+  background: #fff; padding: .8rem; display: grid; gap: .28rem; cursor: pointer; }
+.desk-tile[aria-pressed=true] { outline: 3px solid #285a49; outline-offset: 2px; }
+.desk-tile:focus-visible { outline: 3px solid #076fb1; outline-offset: 2px; }
+.desk-tile > span, .desk-tile time { font-size: .8rem; }
+.desk-tile .tile-height { font-size: 1.65rem; font-weight: 600; }
+.tile-height small { font-size: .8rem; font-weight: 400; }
+.desk-state { font-weight: 650; text-transform: capitalize; color: #35523d; }
+.state-error .desk-state { color: #a42621; }
+.state-stale .desk-state, .state-unknown .desk-state { color: #84430f; }
+.state-offline { background: #f0f1ed; }
+dt { color: #50665a; font-size: .9rem; }
+.history { display: grid; grid-template-columns: minmax(0, 3fr) minmax(13rem, 2fr); gap: 1.5rem;
+  padding: 0 clamp(1.2rem,4vw,2rem) 1.5rem; border-top: 1px solid #dfe6dc; }
+.table-scroll, .history ul { max-height: 17rem; overflow: auto; }
+.history table { width: 100%; border-collapse: collapse; text-align: left; font-size: .82rem; }
+.history td, .history th { padding: .45rem .3rem; border-bottom: 1px solid #e3e8e1; }
+.history th { position: sticky; top: 0; background: white; }
+.history ul { padding: 0; list-style: none; font-size: .9rem; }
+.history li { margin-bottom: .65rem; }
+@media (max-width: 650px) { .history { grid-template-columns: 1fr; gap: .25rem; } }

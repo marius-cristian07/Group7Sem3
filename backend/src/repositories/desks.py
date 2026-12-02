@@ -1,12 +1,10 @@
 from contextlib import asynccontextmanager
-from dataclasses import asdict
-from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.integrations.wifi2ble_client import Snapshot
-from src.repositories.models import Desk, DeskReading
+from src.repositories.models import Desk, DeskError, DeskReading
 
 
 class StorageError(Exception):
@@ -25,33 +23,62 @@ class DeskRepository:
         except SQLAlchemyError:
             raise StorageError("desk storage unavailable") from None
 
-    async def save(self, snapshot: Snapshot, observed_at: datetime):
-        values = asdict(snapshot)
-        desk_id = values.pop("desk_id")
-        name = values.pop("name")
-        manufacturer = values.pop("manufacturer")
+    async def discover(self, ids, at, epoch):
+        """One poll owner allocates stable row-major slots and records positive sightings."""
         async with self._transaction() as session:
-            desk = await session.get(Desk, desk_id)
-            if desk is None:
-                last_x = await session.scalar(select(func.max(Desk.x)))
-                desk = Desk(desk_id=desk_id, x=0 if last_x is None else last_x + 1,
-                            y=0, zone="Office", min_mm=680, max_mm=1320, generation=1)
-                session.add(desk)
-            desk.name = name
-            desk.manufacturer = manufacturer
-            desk.last_seen_at = observed_at
-            desk.available = True
-            for column, value in values.items():
-                setattr(desk, column, value)
-            await session.flush()
-            session.add(DeskReading(desk_id=desk_id, observed_at=observed_at,
-                                    available=True, generation=desk.generation, **values))
+            known = {r.desk_id: r.y * 4 + r.x for r in
+                     await session.execute(select(Desk.desk_id, Desk.x, Desk.y))}
+            slot = max(known.values(), default=-1) + 1
+            for desk_id in sorted(set(ids) - known.keys()):
+                session.add(Desk(desk_id=desk_id, name=desk_id, manufacturer="", x=slot % 4, y=slot // 4,
+                                 min_mm=680, max_mm=1320, zone="Office", generation=1, source_epoch=epoch,
+                                 available=True, continuity="unknown", last_discovered_at=at))
+                slot += 1
+            if ids:
+                await session.execute(update(Desk).where(Desk.desk_id.in_(ids)).values(last_discovered_at=at))
+            rows = await session.execute(select(Desk.__table__))
+            return [dict(row) for row in rows.mappings()]
+
+    async def transition(self, desk_id, generation, state, at):
+        async with self._transaction() as session:
+            change = dict(available=state != "offline", continuity=state)
+            await session.execute(update(Desk).where(Desk.desk_id == desk_id).values(**change))
+            session.add(DeskReading(desk_id=desk_id, observed_at=at, generation=generation, **change))
+
+    async def observe(self, snapshot, at, values, generation, epoch, sample):
+        key = snapshot.desk_id
+        async with self._transaction() as session:
+            current = dict(**values, available=True, continuity="fresh", generation=generation)
+            latest = dict(**current, name=snapshot.name, manufacturer=snapshot.manufacturer,
+                          last_seen_at=at, source_epoch=epoch)
+            if sample:
+                latest["last_sample_at"] = at
+                session.add(DeskReading(desk_id=key, observed_at=at, **current))
+            await session.execute(update(Desk).where(Desk.desk_id == key).values(**latest))
+            if snapshot.errors:
+                errors = [dict(desk_id=key, generation=generation, source_time_s=t,
+                               error_code=c, first_observed_at=at) for t, c in set(snapshot.errors)]
+                await session.execute(insert(DeskError).values(errors).on_conflict_do_nothing())
+
+    async def _rows(self, statement):
+        async with self._transaction() as session:
+            return [dict(r) for r in (await session.execute(statement)).mappings()]
 
     async def list_desks(self):
-        statement = select(
-            Desk.desk_id, Desk.name, Desk.zone, Desk.x, Desk.y, Desk.height_mm,
-            Desk.speed_mm_s, Desk.source_status.label("status"), Desk.last_seen_at,
-            Desk.available, Desk.position_lost, Desk.overload_up, Desk.overload_down, Desk.anti_collision,
-        ).order_by(Desk.desk_id)
-        async with self._transaction() as session:
-            return [dict(row) for row in (await session.execute(statement)).mappings()]
+        return await self._rows(select(Desk.__table__).order_by(Desk.y, Desk.x))
+
+    async def desk(self, key):
+        rows = await self._rows(select(Desk.__table__).where(Desk.desk_id == key))
+        return rows[0] if rows else None
+
+    async def history(self, key, limit):
+        return await self._rows(select(DeskReading.__table__).where(DeskReading.desk_id == key)
+                                .order_by(DeskReading.observed_at.desc(), DeskReading.id.desc()).limit(limit))
+
+    async def errors(self, key, limit):
+        query = select(DeskError.__table__)
+        if key is not None:
+            query = query.where(DeskError.desk_id == key)
+        return await self._rows(query.order_by(DeskError.first_observed_at.desc(), DeskError.source_time_s.desc(),
+                                               DeskError.desk_id, DeskError.generation.desc(),
+                                               DeskError.error_code).limit(limit))

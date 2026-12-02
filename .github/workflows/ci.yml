@@ -1,4 +1,4 @@
-name: Stage 1
+name: SmartOffice
 on: [push, pull_request]
 jobs:
   vertical-slice:
@@ -16,5 +16,6 @@ jobs:
       - run: docker compose cp tests/integration backend:/tmp/integration
       - run: docker compose exec -T backend python -m pytest -q /tmp/integration
       - run: docker compose exec -T frontend npm run build
+      - run: docker compose exec -T frontend npm test -- --run
       - if: always()
         run: docker compose down --volumes

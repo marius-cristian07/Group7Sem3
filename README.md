@@ -1,6 +1,54 @@
 # SmartOffice · Group 7
 
-## Stage 1 ? One persisted desk
+## Stage 2 · Fleet monitoring
+
+From the Git root run `python tools/configure.py`, `docker compose config --quiet` and `docker compose up -d --build --wait`. Open the [floor plan](http://localhost:5173). Select a desk to see its most recent observation, safety flags, counters, reading history and dated source errors. The clean simulator starts with two seated desks at 680 mm.
+
+The backend runs one discovery cycle per second with one-second HTTP timeouts, at most two concurrent detail reads and no overlapping cycles. Failing reads retry at intervals of 1, 2, 4 and then 5 seconds. Successful discovery records which identities are present. A missing ID or detail 404 marks a desk offline. Failed discovery keeps the last saved floor and exposes a redacted diagnostic. A 401 identifies a simulator key configuration problem.
+
+The API computes freshness on each read. A good observation expires at five seconds even if polling stops. Display precedence is offline, stale or unknown, active fault, motion, then stationary posture. A stationary healthy desk at or above 1000 mm is standing. The last height, source status, flags and UTC observation time remain available through an outage. Only fresh, stationary healthy readings are actionable. Stage 2 has read-only application routes.
+
+**Storage.** Migration `002` adds per-desk discovery and sample times, continuity state, source epoch and `desk_errors`. Existing observations retain their original payloads and timestamps. Discovery can create an identity before its first valid snapshot, so last-seen and telemetry can be null. New desks take persistent positions in sorted order across four columns. Missing and returning identities keep their slots. The latest valid time advances every successful read. History records first observations, changes, continuity boundaries and 60-second stationary samples. Boundary rows have nullable telemetry. Historical errors use the unique tuple (desk ID, generation, source seconds, error code) and preserve the first UTC observation. A counter rollback starts another generation. For an explicit source reset, set a new stable `SIMULATOR_EPOCH` label in `.env` and recreate the backend. A reset without a changed epoch or observable rollback cannot be inferred.
+
+**Read API.** `GET /api/desks` includes the most recent successful discovery time in this process, monitoring state, and the persisted floor. `GET /api/desks/{id}` returns one desk. `GET /api/desks/{id}/history` and `GET /api/errors?desk_id={id}` return newest-first lists. Both default to 50 entries and allow limits from 1 through 200. Omitting the errors filter returns office-wide history. These are development-stage views. Manager authorization and claims belong to Stage 3.
+
+### Stage 2 verification
+
+Run the integration suite in a disposable Compose project (the shell and PowerShell project settings appear below). The migration test creates and removes its own PostgreSQL schema. The separate browser gate creates its own Compose project, key, database volume, writable fixture copies and ephemeral loopback ports. Its movement requests go directly to its virtual desks.
+
+~~~sh
+docker compose config --quiet
+docker compose up -d --build --wait
+docker compose exec -T backend alembic current
+docker compose exec -T backend alembic check
+docker compose exec -T backend python -m pytest -q tests
+docker compose cp tests/integration backend:/tmp/integration
+docker compose exec -T backend python -m pytest -q /tmp/integration
+docker compose exec -T frontend npm test -- --run
+docker compose exec -T frontend npm run build
+~~~
+
+For the browser gate, install Google Chrome on the Docker host. From the configured Git root run `python -m venv .local/browser-venv`. Use `.local/browser-venv/bin/python` on POSIX or `.\.local\browser-venv\Scripts\python.exe` in PowerShell in place of `PYTHON` below.
+
+~~~sh
+PYTHON -m pip install playwright==1.56.0
+PYTHON tests/integration/fleet_gate.py
+~~~
+
+### Stage 2 acceptance record · 2 December 2026
+
+Stage 1 checkpoint `f8cbd39` passed six backend tests, the cross-service test, Alembic checks and the frontend build. The checkpoint review strengthened the live-source assertion and scanned the 44 publishable files for local secrets and outputs. No layer bypass was found. The earlier Chrome and persistence results are recorded below.
+
+- Seven real revision-001 readings, IDs 1–7 at 680 mm, retained the same checksum across revision 002 for every original field (`89f50dc12c13c88cd84b7059d4daacd5`). A second automated upgrade verified five legacy desk positions and all five original readings, including wrapping the fifth desk to row two. Alembic reported `002 (head)` with no schema drift.
+- **16 backend tests, 4 React component tests and 3 integration tests passed.** The Vite production build passed. Tests covered read-time freshness with polling stopped, the two-read concurrency ceiling, 404, malformed telemetry, 401, bounded backoff, sparse sampling, counter rollback, explicit resets, response bounds and late UI responses.
+- Chrome measured ten alternating 32 mm changes on the two clean desks. Seconds from the first changed vendor GET to the visible matching desk height were **1.905, 1.949, 1.900, 1.916, 1.946, 1.984, 0.986, 1.025, 1.048, 1.066**. All ten met the three-second target on this machine.
+- With the source stopped, both desks became stale and a browser reload retained their exact saved heights and observation times. Liveness and readiness stayed at HTTP 200. Switching the isolated fixture from seven desks to two retained five offline identities. On reappearance all seven had their original coordinates. The 1234 mm collision desk retained ten unique, dated source errors through identical polls, disappearance and replay. A subsequent healthy snapshot displayed standing with the same history.
+- Compose down/up preserved the error first-observed times and the offline history row. The original shipped fixture was hash-checked. The Stage 0 HTTP regression settled in 2.09 seconds. Both profiles shut down cleanly with their original independent settings.
+- Removing the new error table from the disposable schema and then stopping PostgreSQL each produced readiness 503 and liveness 200. The review stack remained healthy. Its service logs contained none of the configured secrets or raw vendor URLs.
+
+The group accepted prior Pico use. Physical connections and board-to-laptop HTTP were not remeasured. The hosted GitHub Actions workflow and independent team review have not been verified.
+
+## Stage 1 checkpoint · One persisted desk
 
 From the repository root, run these commands in PowerShell or a POSIX shell. Use Docker in Linux-container mode and Python 3 for local configuration. The setup command also upgrades an existing Stage 0 configuration. It keeps existing credentials, generates missing local secrets, and checks that the backend and simulator share a key.
 
@@ -16,7 +64,7 @@ Open the [desk monitor](http://localhost:5173) or [desk API](http://localhost:80
 
 **Runtime and configuration.** PostgreSQL and the simulator use internal Compose DNS. Only Vite (5173) and FastAPI (8000) publish host ports. Override `FRONTEND_PORT` and `BACKEND_PORT` for parallel projects. `.env.example` lists the database settings, simulator URL and key, application secret reserved for later stages, and optional Pico address. Credentials belong in the ignored `.env` and `.local/api_keys.json`. The backend constructs its connection URL from separate values. When entering a password with literal dollar signs in a Compose env file, enclose the value in single quotes.
 
-**Migration 001.** `desks` stores identity, grid coordinates, configured 680?1320 mm limits and the latest telemetry. `desk_readings` stores the observation timestamp, source state, four safety flags and counters. Each reading references its desk. Coordinates are unique and readings are indexed by desk ID and observation time. The initial generation is 1. Baseline posture is reserved for Stage 2. `status` currently carries the vendor status. The API also returns a top-level `monitoring` value of `starting`, `online` or `degraded`. An empty database returns HTTP 200 with `items: []`.
+**Migration 001.** `desks` stores identity, grid coordinates, configured 680–1320 mm limits and the latest telemetry. `desk_readings` stores the observation timestamp, source state, four safety flags and counters. Each reading references its desk. Coordinates are unique and readings are indexed by desk ID and observation time. The initial generation is 1. Baseline posture is reserved for Stage 2. `status` currently carries the vendor status. The API also returns a top-level `monitoring` value of `starting`, `online` or `degraded`. An empty database returns HTTP 200 with `items: []`.
 
 **Health and fixtures.** `/api/health/live` checks the backend process. `/api/health/ready` checks PostgreSQL, revision 001 and both tables. An unavailable simulator changes monitoring to degraded while the API continues serving the last observation. The simulator health check performs authenticated, read-only discovery inside its container. Its active data is disposable across container recreation. The shipped snapshot stays at a separate fixture path. PostgreSQL uses the project-scoped named `postgres_data` volume. Use `docker compose down` followed by `docker compose up -d` to preserve the database.
 

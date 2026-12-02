@@ -1,0 +1,48 @@
+"""Exercise the 001 → 002 upgrade independently of the running polling worker."""
+import os
+import subprocess
+from uuid import uuid4
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from src.config import database_url
+
+
+def test_upgrade_preserves_stage1_identity_and_history():
+    schema = "migration_test_" + uuid4().hex
+    admin = create_engine(database_url())
+    options = "-csearch_path=" + schema
+    isolated = create_engine(database_url(), connect_args={"options": options})
+    env = dict(os.environ, PGOPTIONS=options)
+    with admin.begin() as conn:
+        conn.execute(CreateSchema(schema))
+    try:
+        subprocess.run(["alembic", "upgrade", "001"], check=True, env=env)
+        with isolated.begin() as conn:
+            conn.execute(text("""INSERT INTO desks
+                (desk_id, name, manufacturer, zone, x, y, min_mm, max_mm, last_seen_at,
+                 available, generation, height_mm, speed_mm_s, source_status)
+                SELECT 'legacy-' || n, 'Desk ' || n, 'Teacher', 'Office', n, 0, 680, 1320,
+                       '2026-12-01 10:00:00+00', true, 1, 744, 0, 'Normal'
+                FROM generate_series(0, 4) AS n"""))
+            conn.execute(text("""INSERT INTO desk_readings
+                (desk_id, observed_at, available, generation, height_mm, speed_mm_s, source_status)
+                SELECT desk_id, last_seen_at, available, generation, height_mm, speed_mm_s, source_status
+                FROM desks"""))
+            old = conn.scalars(text("SELECT to_jsonb(r) FROM desk_readings r ORDER BY id")).all()
+        subprocess.run(["alembic", "upgrade", "002"], check=True, env=env)
+        with isolated.connect() as conn:
+            assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "002"
+            assert conn.scalars(text("SELECT to_jsonb(r) - 'continuity' FROM desk_readings r ORDER BY id")).all() == old
+            assert conn.execute(text("SELECT x, y FROM desks ORDER BY desk_id")).all() == [
+                (0, 0), (1, 0), (2, 0), (3, 0), (0, 1)
+            ]
+            assert conn.scalar(text("""SELECT count(*) FROM desks WHERE continuity='fresh'
+                AND last_sample_at=last_seen_at AND last_discovered_at IS NULL""")) == 5
+            assert conn.scalar(text("SELECT count(*) FROM desk_errors")) == 0
+    finally:
+        isolated.dispose()
+        with admin.begin() as conn:
+            conn.execute(DropSchema(schema, cascade=True))
+        admin.dispose()
