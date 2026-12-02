@@ -9,9 +9,16 @@ from sqlalchemy import create_engine, text
 from src.config import database_url
 
 
+def login(http, origin):
+    response = http.post(origin + "/api/auth/login", headers={"Origin": origin}, json={
+        "email": os.environ["DEMO_MANAGER_EMAIL"], "password": os.environ["DEMO_MANAGER_PASSWORD"]})
+    assert response.status_code == 200
+
+
 def test_source_database_api_and_frontend_proxy_agree():
     deadline = time.monotonic() + 30
     with httpx.Client(timeout=2, trust_env=False) as http:
+        login(http, "http://frontend:5173")
         while time.monotonic() < deadline:
             response = http.get("http://frontend:5173/api/desks")
             if response.is_success and response.json()["monitoring"] == "online" and response.json()["items"]:
@@ -34,7 +41,7 @@ def test_source_database_api_and_frontend_proxy_agree():
         assert http.get("http://backend:8000/api/health/ready").json() == {"status": "ready"}
     engine = create_engine(database_url())
     with engine.connect() as conn:
-        assert conn.scalar(text("select version_num from alembic_version")) == "002"
+        assert conn.scalar(text("select version_num from alembic_version")) == "003"
         assert conn.scalar(text("select height_mm from desks where desk_id=:desk"), {"desk": desk_id}) == height
         assert conn.scalar(text("select height_mm from desk_readings where desk_id=:desk and observed_at<=:ts "
                                 "order by observed_at desc, id desc limit 1"),
@@ -44,6 +51,7 @@ def test_source_database_api_and_frontend_proxy_agree():
 
 def test_history_and_error_contracts():
     with httpx.Client(base_url="http://backend:8000/api/", timeout=3) as http:
+        login(http, "http://backend:8000")
         desk = http.get("desks").json()["items"][0]
         key = desk["desk_id"]
         assert http.get("desks/" + key).json()["desk_id"] == key

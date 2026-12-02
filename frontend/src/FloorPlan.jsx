@@ -1,3 +1,7 @@
+export function deskName(desk) {
+  return desk.name && desk.name !== desk.desk_id ? desk.name : `Desk ${desk.y * 4 + desk.x + 1}`
+}
+
 export function Timestamp({ value, short = false }) {
   if (!value) return <span>Awaiting observation</span>
   const utc = new Date(value).toISOString()
@@ -13,10 +17,11 @@ export default function FloorPlan({ desks, selected, onSelect }) {
           <button type="button" className={'desk-tile state-' + desk.status}
             key={desk.desk_id} data-desk-id={desk.desk_id} aria-pressed={desk.desk_id === selected}
             style={{ gridColumn: desk.x + 1, gridRow: desk.y + 1 }} onClick={() => onSelect(desk.desk_id)}>
-            <strong>{desk.name}</strong>
+            <strong>{deskName(desk)}</strong>
             <span className="desk-state">{desk.status}</span>
             <span className="tile-height">{desk.height_mm ?? '—'} <small>mm</small></span>
-            <span>{desk.zone}</span>
+            <span>{desk.zone}{desk.claimed_by_me && ' · Claimed by you'}</span>
+            {desk.active_fault && <span>Active fault</span>}
             <Timestamp value={desk.last_seen_at} short />
           </button>
         ))}

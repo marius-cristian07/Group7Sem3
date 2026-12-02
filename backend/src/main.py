@@ -8,6 +8,10 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from src.api.auth import BrowserAuth, routes as auth_routes
+from src.api.users import routes as user_routes
+from src.repositories.accounts import AccountRepository
+from src.services.accounts import Accounts, AccountError
 from src.api.desks import routes
 from src.api.errors import routes as error_routes
 from src.integrations.wifi2ble_client import Wifi2BleClient
@@ -40,6 +44,13 @@ def create_app():
 
     app = FastAPI(title="SmartOffice", lifespan=lifespan)
 
+    @app.middleware("http")
+    async def private_api_responses(request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
+
     @app.exception_handler(RequestValidationError)
     async def invalid_fields(request, exc):
         return JSONResponse({"error": {"code": "invalid_fields", "message": "Invalid request parameters"}},
@@ -54,8 +65,16 @@ def create_app():
         return JSONResponse({"error": {"code": "storage_unavailable",
                                        "message": "Desk readings are unavailable"}}, status_code=503)
 
-    app.include_router(routes(monitor, database))
-    app.include_router(error_routes(monitor))
+    @app.exception_handler(AccountError)
+    async def account_error(request, exc):
+        return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status)
+
+    accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"])
+    auth = BrowserAuth(accounts)
+    app.include_router(auth_routes(auth))
+    app.include_router(user_routes(accounts, auth))
+    app.include_router(routes(monitor, database, accounts, auth))
+    app.include_router(error_routes(monitor, auth))
     return app
 
 

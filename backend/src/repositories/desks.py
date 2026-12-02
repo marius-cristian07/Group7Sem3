@@ -1,10 +1,10 @@
 from contextlib import asynccontextmanager
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.repositories.models import Desk, DeskError, DeskReading
+from src.repositories.models import Desk, DeskClaim, DeskError, DeskReading, User
 
 
 class StorageError(Exception):
@@ -64,11 +64,23 @@ class DeskRepository:
         async with self._transaction() as session:
             return [dict(r) for r in (await session.execute(statement)).mappings()]
 
-    async def list_desks(self):
-        return await self._rows(select(Desk.__table__).order_by(Desk.y, Desk.x))
+    def _floor(self, viewer):
+        if viewer is None:
+            return select(Desk.__table__)
+        viewer_claim = DeskClaim.__table__.alias("viewer_claim")
+        has_claim = select(viewer_claim.c.claim_id).where(
+            viewer_claim.c.user_id == viewer, viewer_claim.c.released_at.is_(None)).exists()
+        active_claim = and_(DeskClaim.desk_id == Desk.desk_id, DeskClaim.released_at.is_(None))
+        return (select(Desk.__table__, DeskClaim.user_id.label("claimant"), User.sit_mm, User.stand_mm,
+                       has_claim.label("viewer_has_claim"))
+                .outerjoin(DeskClaim, active_claim)
+                .outerjoin(User, DeskClaim.user_id == User.user_id))
 
-    async def desk(self, key):
-        rows = await self._rows(select(Desk.__table__).where(Desk.desk_id == key))
+    async def list_desks(self, viewer=None):
+        return await self._rows(self._floor(viewer).order_by(Desk.y, Desk.x))
+
+    async def desk(self, key, viewer=None):
+        rows = await self._rows(self._floor(viewer).where(Desk.desk_id == key))
         return rows[0] if rows else None
 
     async def history(self, key, limit):

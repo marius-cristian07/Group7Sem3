@@ -1,5 +1,14 @@
 :root { font-family: Inter, "Segoe UI", sans-serif; color: #173a35; background: #f3f5ef; font-synthesis: none; }
 * { box-sizing: border-box; }
+button:disabled { cursor: default; opacity: .65; }
+.account-page { max-width: 32rem; margin: 8vh auto; }
+.account-form { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin: 1rem 0; }
+.account-form label { display: grid; gap: .35rem; font-weight: 600; }
+.account-form input { padding: .6rem; font: inherit; max-width: 100%; }
+.account-form button, .preferences button, .ownership button, .account-page button {
+  padding: .65rem 1rem; border: 1px solid currentColor; border-radius: .4rem; font: inherit; cursor: pointer;
+}
+.ownership { display: flex; align-items: center; gap: 1rem; margin: 1rem 0; }
 body { margin: 0; }
 header { display: flex; align-items: center; gap: .65rem; background: #173a35; color: #fff; padding: 1.05rem max(6vw, 1rem); font-size: 1.15rem; font-weight: 650; }
 .brand-mark { display: grid; place-items: center; color: #15362f; border-radius: .35rem; background: #c9eda5; width: 1.8rem; height: 1.8rem; }

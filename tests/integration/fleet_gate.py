@@ -17,14 +17,19 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "simulator/vendor/data/desks_state.json"
 
 
-def request(port, path, payload=None):
+def request(port, path, payload=None, *, cookie=None, method=None, login=False):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
-        connection.request("GET" if payload is None else "PUT", path,
+        headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
+        if cookie:
+            headers["Cookie"] = cookie
+        connection.request(method or ("GET" if payload is None else "PUT"), path,
                            None if payload is None else json.dumps(payload),
-                           {"Content-Type": "application/json"})
+                           headers)
         response = connection.getresponse()
         assert response.status == 200, f"HTTP {response.status}"
+        if login:
+            return response.getheader("Set-Cookie").split(";", 1)[0]
         return json.load(response)
     finally:
         connection.close()
@@ -54,6 +59,7 @@ def run(scratch):
         ]}}}))
     project = "fleet-gate-" + uuid.uuid4().hex
     env = dict(os.environ, BACKEND_PORT="127.0.0.1:0", FRONTEND_PORT="127.0.0.1:0",
+               DEMO_MANAGER_EMAIL="manager@gate.test", DEMO_MANAGER_PASSWORD=secrets.token_urlsafe(24),
                SIMULATOR_API_KEY=key, SIMULATOR_EPOCH="initial")
     prefix = ["docker", "compose", "-p", project, "-f", "compose.yaml", "-f", str(override)]
 
@@ -69,8 +75,15 @@ def run(scratch):
     try:
         compose("up", "-d", "--build", "--wait", "--wait-timeout", "120", "backend", "frontend")
         api = port("backend", "8000")
-        assert request(api, "/api/desks")["items"] == []
-        assert request(api, "/api/health/ready")["status"] == "ready"
+        compose("exec", "-T", "backend", "python", "seed_demo.py")
+        credentials = dict(email=env["DEMO_MANAGER_EMAIL"], password=env["DEMO_MANAGER_PASSWORD"])
+        cookie = request(api, "/api/auth/login", credentials, method="POST", login=True)
+
+        def read(path):
+            return request(api, path, cookie=cookie)
+
+        assert read("/api/desks")["items"] == []
+        assert read("/api/health/ready")["status"] == "ready"
         compose("up", "-d", "--wait", "simulator")
         vendor = port("simulator", "8000")
         frontend = port("frontend", "5173")
@@ -79,7 +92,7 @@ def run(scratch):
         assert len(ids) == 2
 
         def desks():
-            return {r["desk_id"]: r for r in request(api, "/api/desks")["items"]}
+            return {r["desk_id"]: r for r in read("/api/desks")["items"]}
 
         wait_for(lambda: len(desks()) == 2 and all(r["status"] == "seated" for r in desks().values()), "two seated desks")
         with sync_playwright() as pw:
@@ -87,10 +100,24 @@ def run(scratch):
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             page.goto(f"http://127.0.0.1:{frontend}")
 
+            page.get_by_label("Email", exact=True).fill(credentials["email"])
+            page.get_by_label("Password", exact=True).fill(credentials["password"])
+            page.get_by_role("button", name="Sign in", exact=True).click()
+
             def tile(key):
                 return page.locator(f'button[data-desk-id="{key}"]')
 
             tile(ids[0]).wait_for()
+            page.get_by_role("button", name="Claim desk", exact=True).click()
+            page.get_by_text("Claimed by you", exact=False).wait_for()
+            page.get_by_label("Sitting limit (minutes)").fill("37")
+            page.get_by_role("button", name="Save preferences").click()
+            page.get_by_text("Preferences saved.").wait_for()
+            page.reload()
+            page.get_by_role("button", name="Release desk").click()
+            page.get_by_role("button", name="Claim desk", exact=True).click()
+            page.get_by_role("button", name="Release desk").wait_for()
+            assert page.get_by_label("Sitting limit (minutes)").input_value() == "37"
             positions = {key: (row["x"], row["y"]) for key, row in desks().items()}
             assert positions == {ids[0]: (0, 0), ids[1]: (1, 0)}
             targets = dict.fromkeys(ids, 680)
@@ -110,6 +137,13 @@ def run(scratch):
                 targets[key] = target
             print("Ten source-to-render latencies (s):", latencies, flush=True)
             assert max(latencies) <= 3
+            page.get_by_label("Sitting height (mm)").fill("680")
+            page.get_by_label("Standing height (mm)").fill("900")
+            page.get_by_role("button", name="Save preferences").click()
+            tile(ids[0]).get_by_text("standing", exact=True).wait_for()
+            personalized = desks()[ids[0]]
+            assert personalized["height_mm"] == targets[ids[0]] and personalized["baseline_posture"] == "seated"
+            wait_for(lambda: desks()[ids[1]]["status"] == "seated", "unclaimed desk stationary at baseline posture")
             # Capture a saved height before the outage. Positive discovery must never mark an
             # entire floor offline when the simulator itself is unreachable.
             compose("stop", "simulator")
@@ -121,8 +155,8 @@ def run(scratch):
                 tile(key).get_by_text("stale", exact=True).wait_for()
                 assert tile(key).locator(".tile-height").inner_text() == f"{targets[key]} mm"
                 assert tile(key).locator("time").get_attribute("datetime") == last[key]["last_seen_at"]
-            assert request(api, "/api/health/live")["status"] == "live"
-            assert request(api, "/api/health/ready")["status"] == "ready"
+            assert read("/api/health/live")["status"] == "live"
+            assert read("/api/health/ready")["status"] == "ready"
             print("Outage: browser reloaded both stale heights and exact observation times", flush=True)
 
             seeded = json.loads(original)
@@ -135,11 +169,18 @@ def run(scratch):
             coords = {key: (r["x"], r["y"]) for key, r in desks().items()}
             assert list(coords.values()) == [(i % 4, i // 4) for i in range(7)]
             assert all(coords[key] == positions[key] for key in ids)
+            tile(ids[0]).click()
+            page.get_by_role("button", name="Release desk").click()
+            wait_for(lambda: not desks()[ids[0]]["claimed_by_me"], "release")
+            migrating_claim = next(key for key, row in desks().items() if key not in ids and row["available_to_claim"])
+            tile(migrating_claim).click()
+            page.get_by_role("button", name="Claim desk", exact=True).click()
+            wait_for(lambda: desks()[migrating_claim]["claimed_by_me"], "claim on seeded desk")
             tile(collision).click()
             page.locator("article li").first.wait_for()
             assert "Anti-collision" in page.locator("article dl").inner_text()
             error_path = "/api/errors?desk_id=" + collision
-            errors = request(api, error_path)["items"]
+            errors = read(error_path)["items"]
             saved = seeded[collision]["desk_data"]["lastErrors"]
             assert {(e["source_time_s"],e["error_code"]) for e in errors} == {(e["time_s"],e["errorCode"]) for e in saved}
             assert len(errors) == len({(e["generation"],e["source_time_s"],e["error_code"]) for e in errors})
@@ -148,7 +189,7 @@ def run(scratch):
             for _ in range(2):
                 previous = wait_for(lambda: (t if (t := desks()[collision]["last_seen_at"]) != previous else None),
                                     "next observed seed snapshot")
-            assert request(api, error_path)["items"] == errors
+            assert read(error_path)["items"] == errors
             compose("stop", "simulator")
             state_file.write_bytes(clean)
             compose("start", "simulator")
@@ -156,11 +197,12 @@ def run(scratch):
             offline = desks()[collision]
             assert (offline["x"], offline["y"]) == coords[collision] and offline["height_mm"] == 1234
             assert not offline["actionable"]
+            assert desks()[migrating_claim]["claimed_by_me"] and desks()[migrating_claim]["status"] == "offline"
             wait_for(lambda: desks()[ids[0]]["status"] == "seated", "healthy remaining desk")
             history_path = "/api/desks/" + collision + "/history"
-            history = request(api, history_path)["items"]
+            history = read(history_path)["items"]
             assert history[0]["status"] == "offline" and history[0]["height_mm"] is None
-            assert request(api, history_path + "?limit=1")["items"] == history[:1]
+            assert read(history_path + "?limit=1")["items"] == history[:1]
             print("Disappearance: 2 online, 5 retained offline; collision desk retained height and placement", flush=True)
 
             compose("stop", "simulator")
@@ -168,25 +210,30 @@ def run(scratch):
             compose("start", "simulator")
             wait_for(lambda: desks()[collision]["status"] == "error", "returning seeded desk")
             assert coords == {key: (r["x"], r["y"]) for key, r in desks().items()}
-            assert request(api, error_path)["items"] == errors
+            assert read(error_path)["items"] == errors
             # Supply a later healthy snapshot for the same desk; retain its actual error buffer.
             compose("stop", "simulator")
             seeded[collision]["desk_data"]["state"].update(status="Normal", isAntiCollision=False)
             state_file.write_text(json.dumps(seeded))
             compose("start", "simulator")
             tile(collision).get_by_text("standing", exact=True).wait_for()
-            assert not desks()[collision]["active_fault"] and request(api, error_path)["items"] == errors
+            assert not desks()[collision]["active_fault"] and read(error_path)["items"] == errors
             print(f"Collision recovery: standing, {len(errors)} dated errors, unchanged after replay", flush=True)
+            assert desks()[migrating_claim]["claimed_by_me"]
+            page.get_by_role("button", name="Sign out").click()
+            page.get_by_role("button", name="Sign in", exact=True).wait_for()
             browser.close()
 
         compose("down")
         compose("up", "-d", "--wait")
         api = port("backend", "8000")
-        wait_for(lambda: request(api, "/api/desks")["monitoring"] == "online", "restart")
-        assert any(r["id"] == history[0]["id"] for r in request(api, history_path)["items"])
-        assert request(api, error_path)["items"] == errors
-        assert compose("exec", "-T", "backend", "alembic", "current") == "002 (head)"
-        print("Restart: revision 002, original offline history row and first-observed errors preserved", flush=True)
+        wait_for(lambda: read("/api/desks")["monitoring"] == "online", "restart")
+        assert any(r["id"] == history[0]["id"] for r in read(history_path)["items"])
+        assert read(error_path)["items"] == errors
+        assert read("/api/users/me/preferences")["sit_limit_min"] == 37
+        assert desks()[migrating_claim]["claimed_by_me"]
+        assert compose("exec", "-T", "backend", "alembic", "current") == "003 (head)"
+        print("Restart: revision 003, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
     finally:
         compose("down", "--volumes")
         assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == fixture_hash

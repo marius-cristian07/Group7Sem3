@@ -32,6 +32,9 @@ def configure():
             json.dump([key], file)
     defaults = dict(assignments.findall(template))
     defaults.update(SIMULATOR_API_KEY=key, DB_PASSWORD=secrets.token_hex(32), APP_SECRET=secrets.token_hex(32))
+    for name in defaults:
+        if name.startswith('DEMO_') and name.endswith('_PASSWORD'):
+            defaults[name] = secrets.token_urlsafe(24)
     result = env
     for name, value in defaults.items():
         if name not in existing:

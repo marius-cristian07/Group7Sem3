@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 
@@ -16,10 +16,10 @@ class ErrorList(BaseModel):
     items: list[DeskErrorView]
 
 
-def routes(monitor):
+def routes(monitor, auth):
     router = APIRouter(prefix="/api")
 
-    @router.get("/errors", response_model=ErrorList)
+    @router.get("/errors", response_model=ErrorList, dependencies=[Depends(auth.manager)])
     async def errors(desk_id: str | None = None, limit: int = Query(50, ge=1, le=200)):
         return await monitor.errors(desk_id, limit)
 

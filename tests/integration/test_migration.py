@@ -41,6 +41,21 @@ def test_upgrade_preserves_stage1_identity_and_history():
             assert conn.scalar(text("""SELECT count(*) FROM desks WHERE continuity='fresh'
                 AND last_sample_at=last_seen_at AND last_discovered_at IS NULL""")) == 5
             assert conn.scalar(text("SELECT count(*) FROM desk_errors")) == 0
+        tables = ("desks", "desk_readings", "desk_errors")
+        def snapshot(conn):
+            return [conn.scalars(text(f"SELECT to_jsonb(t) FROM {table} t ORDER BY to_jsonb(t)")).all()
+                    for table in tables]
+
+        with isolated.begin() as conn:
+            conn.execute(text("""INSERT INTO desk_errors (desk_id,generation,source_time_s,error_code,first_observed_at)
+                SELECT desk_id, generation, 17, 93, last_seen_at FROM desks"""))
+            before = snapshot(conn)
+        subprocess.run(["alembic", "upgrade", "003"], check=True, env=env)
+        with isolated.connect() as conn:
+            assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "003"
+            assert snapshot(conn) == before
+            for table in ("users", "desk_claims", "login_sessions"):
+                assert conn.scalar(text(f"SELECT count(*) FROM {table}")) == 0
     finally:
         isolated.dispose()
         with admin.begin() as conn:

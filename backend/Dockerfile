@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && pip check
-COPY alembic.ini .
+COPY alembic.ini seed_demo.py ./
 COPY migrations ./migrations
 COPY src ./src
 COPY tests ./tests

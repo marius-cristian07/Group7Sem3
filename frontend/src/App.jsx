@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { fetchDesks, fetchHistory } from './api'
-import FloorPlan, { Timestamp } from './FloorPlan'
+import AccountPanel, { Login, Ownership } from './AccountPanel'
+import { api, fetchDesks, fetchErrors } from './api'
+import FloorPlan, { deskName, Timestamp } from './FloorPlan'
 
 // Each request settles before the next refresh. Switching desks cancels its old detail requests.
-function useRefresh(load, id) {
+function useRefresh(load, id, revision = 0) {
   const [result, setResult] = useState({ id, data: null, failed: false })
   useEffect(() => {
     if (!id) return
@@ -27,21 +28,21 @@ function useRefresh(load, id) {
     }
     refresh()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [load, id])
+  }, [load, id, revision])
   return result.id === id ? result : { data: null, failed: false }
 }
 
 const loadFloor = (_, signal) => fetchDesks(signal)
 
-export function DeskDetail({ desk, history }) {
+export function DeskDetail({ desk, errors, manager, children }) {
   const flags = [[desk.position_lost, 'Position lost'], [desk.overload_up, 'Upward overload'],
     [desk.overload_down, 'Downward overload'], [desk.anti_collision, 'Anti-collision']]
   const active = flags.filter(([on]) => on).map(([, name]) => name)
   return (
-    <article aria-label={'Details for ' + desk.name}>
-      <div className="card-title"><h2>{desk.name}</h2><span className="zone">{desk.zone}</span></div>
+    <article aria-label={'Details for ' + deskName(desk)}>
+      <div className="card-title"><h2>{deskName(desk)}</h2><span className="zone">{desk.zone}</span></div>
       <dl>
-        <div><dt>Desk ID</dt><dd className="id">{desk.desk_id}</dd></div>
+        {manager && <div><dt>Desk ID</dt><dd className="id">{desk.desk_id}</dd></div>}
         <div><dt>Last observation</dt><dd><Timestamp value={desk.last_seen_at} /></dd></div>
         <div><dt>Last known height</dt><dd>{desk.height_mm ?? '—'} mm</dd></div>
         <div><dt>Last source status</dt><dd>{desk.source_status ?? 'Unknown'}</dd></div>
@@ -49,36 +50,29 @@ export function DeskDetail({ desk, history }) {
         <div><dt>Activations / sit–stand changes</dt><dd>{desk.activations ?? '—'} / {desk.sit_stand_count ?? '—'}</dd></div>
         <div><dt>Last observed safety flags</dt><dd>{active.join(', ') || (desk.last_seen_at ? 'None' : 'Unknown')}</dd></div>
       </dl>
-      {history.failed && <p role="status">Desk history is unavailable.</p>}
-      {history.data ? <div className="history">
-        <section><h3>Reading history</h3>
-          {history.data.readings.length ? <div className="table-scroll"><table>
-            <thead><tr><th>Observed</th><th>Status</th><th>Height</th><th>Speed</th></tr></thead>
-            <tbody>{history.data.readings.map(r => <tr key={r.id}>
-              <td><Timestamp value={r.observed_at} /></td><td>{r.status}</td>
-              <td>{r.height_mm === null ? '—' : r.height_mm + ' mm'}</td>
-              <td>{r.speed_mm_s === null ? '—' : r.speed_mm_s + ' mm/s'}</td>
-            </tr>)}</tbody>
-          </table></div> : <p>No recorded readings.</p>}
-        </section>
-        <section><h3>Historical errors</h3>
-          {history.data.errors.length ? <ul>{history.data.errors.map(e =>
+      {children}
+      {manager && <section className="history"><h3>Historical errors</h3>
+        {errors.failed && <p role="status">Historical errors are unavailable.</p>}
+        {errors.data ? (errors.data.length ? <ul>{errors.data.map(e =>
             <li key={[e.generation, e.source_time_s, e.error_code].join('/')}>
               <strong>E{e.error_code}</strong> · source {e.source_time_s} s · generation {e.generation}
               <br />First observed <Timestamp value={e.first_observed_at} />
-            </li>)}</ul> : <p>No recorded errors.</p>}
-        </section>
-      </div> : !history.failed && <p>Loading desk history…</p>}
+            </li>)}</ul> : <p>No recorded errors.</p>)
+          : !errors.failed && <p>Loading historical errors...</p>}
+      </section>}
     </article>
   )
 }
 
-export default function App() {
-  const floor = useRefresh(loadFloor, 'floor')
+export function Dashboard({ session, onLogout }) {
+  const [revision, setRevision] = useState(0)
+  const refresh = () => setRevision(n => n + 1)
+  const floor = useRefresh(loadFloor, 'floor', revision)
+  const manager = session.role === 'manager'
   const [selected, setSelected] = useState(null)
   const desks = floor.data?.items ?? []
   const desk = desks.find(d => d.desk_id === selected) ?? desks[0]
-  const history = useRefresh(fetchHistory, desk?.desk_id)
+  const errors = useRefresh(fetchErrors, manager ? desk?.desk_id : null)
   const degraded = floor.failed || floor.data?.monitoring === 'degraded'
   const online = floor.data?.monitoring === 'online'
   let status = 'Connecting'
@@ -93,10 +87,32 @@ export default function App() {
         </div>
         {degraded && <p className="notice">{floor.data?.diagnostic || 'Showing the last available desk data.'}</p>}
         {desks.length > 0 && <FloorPlan desks={desks} selected={desk.desk_id} onSelect={setSelected} />}
-        {desk && <DeskDetail desk={desk} history={history} />}
+        {desk && <DeskDetail desk={desk} manager={manager} errors={errors}><Ownership key={desk.desk_id} desk={desk} session={session} refresh={refresh} /></DeskDetail>}
         {!floor.data && !floor.failed && <p>Loading desk readings…</p>}
         {floor.data && !desks.length && <p>No desks discovered yet.</p>}
+        <AccountPanel session={session} refresh={refresh} onLogout={onLogout} />
       </main>
     </>
   )
+}
+
+export default function App() {
+  const [session, setSession] = useState(undefined)
+  const [failure, setFailure] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    const expire = () => setSession(null)
+    window.addEventListener('session-expired', expire)
+    api('auth/me', {signal:controller.signal}).then(setSession).catch(error => {
+      if (controller.signal.aborted) return
+      if (error.status === 401) expire()
+      else setFailure(true)
+    })
+    return () => { controller.abort(); window.removeEventListener('session-expired', expire) }
+  }, [attempt])
+  if (session === undefined) return <main>{failure ? <><p>Session service unavailable.</p>
+    <button onClick={() => { setFailure(false); setAttempt(n => n + 1) }}>Retry</button></> : 'Restoring session…'}</main>
+  return session ? <Dashboard key={session.user_id} session={session} onLogout={() => setSession(null)} />
+    : <Login onLogin={setSession} />
 }

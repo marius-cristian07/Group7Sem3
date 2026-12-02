@@ -1,6 +1,7 @@
 from datetime import datetime
+from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, text, BigInteger, DateTime, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -59,3 +60,41 @@ class DeskError(Base):
     source_time_s: Mapped[int] = mapped_column(primary_key=True)
     error_code: Mapped[int] = mapped_column(primary_key=True)
     first_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("email = lower(trim(email)) AND email <> ''", name="ck_normalized_email"),
+        CheckConstraint("role IN ('manager','employee')", name="ck_user_role"),
+        CheckConstraint("sit_mm >= 680 AND sit_mm < stand_mm AND stand_mm <= 1320 AND sit_limit_min > 0",
+                        name="ck_preferences"),
+    )
+    user_id: Mapped[UUID] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(unique=True)
+    password_hash: Mapped[str]
+    role: Mapped[str]
+    sit_mm: Mapped[int] = mapped_column(server_default="720")
+    stand_mm: Mapped[int] = mapped_column(server_default="1150")
+    sit_limit_min: Mapped[int] = mapped_column(server_default="45")
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+    session_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class DeskClaim(Base):
+    __tablename__ = "desk_claims"
+    __table_args__ = (
+        Index("uq_active_desk", "desk_id", unique=True, postgresql_where=text("released_at IS NULL")),
+        Index("uq_active_user", "user_id", unique=True, postgresql_where=text("released_at IS NULL")),
+    )
+    claim_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"))
+    desk_id: Mapped[str] = mapped_column(ForeignKey("desks.desk_id"))
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    interpretation_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

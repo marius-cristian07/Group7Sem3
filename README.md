@@ -1,5 +1,41 @@
 # SmartOffice · Group 7
 
+## Stage 3 · Identity and ownership
+
+### Run the current version
+
+From the Git root, run the following for a new clone or an existing Stage 2 database.
+
+~~~sh
+python tools/configure.py
+docker compose up -d --build --wait
+docker compose exec -T backend python seed_demo.py
+~~~
+
+Open the [SmartOffice sign-in page](http://localhost:5173). Use one matching email and password pair from the local `.env` file, under `DEMO_MANAGER`, `DEMO_EMPLOYEE_A` or `DEMO_EMPLOYEE_B`. Setup generates a separate password for each account. Repeating the seed preserves account IDs, password hashes, preferences and claims.
+
+Both roles can view the floor, select a desk, see its latest observation, claim or release their own desk and save personal settings. Managers can also read historical office errors. A claim requires an available, fresh, stationary and fault-free desk. Employees can see availability and their own claim on the floor. The API keeps other claimants’ identities private.
+
+The initial preferences are 720 mm sitting, 1150 mm standing and 45 minutes. Healthy stationary observations at or above the claimant’s midpoint display as standing. History retains the 1000 mm baseline for comparisons across claims. A changed preference advances the current claim’s interpretation start. A release closes the claim, and the next claimant receives a new claim ID. These boundaries identify which future personal actions and sitting intervals belong to the current settings and owner. All three ownership operations write only to PostgreSQL.
+
+### Authentication and storage
+
+Migration `003` adds `users`, `login_sessions` and `desk_claims`. Normalized emails are unique. PostgreSQL checks roles and preference ranges and enforces a partial unique index on each of desk ID and user ID for open claims. The service locks the user then the desk in the same transaction. An owner retry returns the original claim. Contention returns 409 and a nonowner release returns 403.
+
+Login uses Argon2id and creates an eight-hour signed session. Each request loads the session and current role from PostgreSQL. Logout revokes the stored session. HTTPS sets the Secure cookie flag. Cookies are HttpOnly and SameSite=Lax. The browser uses its own origin through the frontend proxy. Login checks Origin, and authenticated changes also require the session’s `X-CSRF-Token` from login or `GET /api/auth/me`. Use HTTP only for local development on the team’s private test LAN.
+
+### Local acceptance record · 2 December 2026
+
+- **Stage 2 checkpoint** `f76f6cc`. Review corrected the freshness clock used when a successful discovery reports a missing desk. Stale and offline transitions now share the discovery time reference. Before checkpointing, 16 backend, four frontend and three integration tests passed. Alembic reported no drift. All 50 Git-eligible files passed the local and bundled credential scan.
+- **Upgrade**. An existing two-desk revision-002 database upgraded to `003 (head)`. A separate automated migration test compared every field in five desks, five readings and five dated errors before and after revision 003, and checked that the three identity tables started empty. Revision 001 to 002 remained covered. Alembic reported no schema drift.
+- **Stage 3 gate**. 27 backend tests, four React tests and five database-backed integration tests passed. The Vite production build passed. Both claim races yielded one 200 and one 409. Direct inserts independently confirmed each partial unique index. Repeated claims kept the original ID, changed ownership received a new ID, and a repeated release was denied. Reseeding preserved all three IDs, hashes and the saved preferences.
+- **Access and interpretation**. Anonymous, expired, malformed and revoked sessions returned 401. Wrong, missing and cross-session CSRF tokens, an invalid origin, employee access to manager errors and a nonowner release returned 403. The API picked up a changed role from the database. Validation rejected out-of-range and reversed heights, fractional or nonpositive minutes, missing fields and supplied identity fields. Replaying a valid preference update preserved its interval boundary. The isolated simulator log contained 1,115 GETs and zero PUTs during the API tests. HTTPS cookie behavior was checked at the ASGI boundary.
+- **Chrome and monitoring**. Sign-in, claim, save, reload, release, reclaim and sign-out passed through the UI. A changed midpoint classified a claimed desk as standing while its stored baseline stayed seated. A claimed desk kept its owner while offline and on return. A full Compose down/up preserved the current claim, preferences, a separate signed-in session, the offline history row and first-observed errors. Ten changes from the isolated vendor test harness reached the visible floor in **0.984, 1.021, 1.067, 1.065, 1.062, 1.085, 1.100, 1.098, 1.129 and 1.149 seconds** against the three-second target. The test waits for a stationary reading before asserting posture. Collision recovery retained ten distinct errors through replay.
+- **Earlier regressions**. Simulator outage retained both stale heights and exact observation times. Reducing the fixture from seven desks to two retained five offline identities. Missing ownership storage and a stopped database each produced readiness 503 and liveness 200, with both returning 200 on recovery. The Stage 0 HTTP doctest settled in 2.34 seconds. Both simulator profiles exited 0 with their expected settings. The shipped fixture passed its checksum check. Git exclusions covered local configuration, snapshots, dependencies, builds and caches. Scans of the 59 Git-eligible files and service logs found no configured credentials.
+- **External evidence**. Hosted CI and independent team review are pending. The group accepted its prior physical Pico W experience. This stage added no board measurements or board-to-laptop network trace.
+
+To reproduce the software checks, select a disposable Compose project using the shell examples below. Run the verification commands and then the separate Chrome gate in the next section. Use a fresh project or a clean test database for the demo-account race tests.
+
 ## Stage 2 · Fleet monitoring
 
 From the Git root run `python tools/configure.py`, `docker compose config --quiet` and `docker compose up -d --build --wait`. Open the [floor plan](http://localhost:5173). Select a desk to see its most recent observation, safety flags, counters, reading history and dated source errors. The clean simulator starts with two seated desks at 680 mm.
@@ -19,6 +55,7 @@ Run the integration suite in a disposable Compose project (the shell and PowerSh
 ~~~sh
 docker compose config --quiet
 docker compose up -d --build --wait
+docker compose exec -T backend python seed_demo.py
 docker compose exec -T backend alembic current
 docker compose exec -T backend alembic check
 docker compose exec -T backend python -m pytest -q tests
@@ -89,6 +126,7 @@ In that terminal start the stack and run the same checks as CI:
 docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 120
 docker compose ps
+docker compose exec -T backend python seed_demo.py
 docker compose exec -T backend alembic current
 docker compose exec -T backend alembic check
 docker compose exec -T backend python -m pytest -q tests

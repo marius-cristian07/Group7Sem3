@@ -17,7 +17,7 @@ def active_fault(row):
     return row["source_status"] == "Collision" or any(row[f] is True for f in FLAGS)
 
 
-def classify(row, continuity):
+def classify(row, continuity, threshold=1000):
     if continuity != "fresh":
         return continuity
     if row["source_status"] not in ("Normal", "Collision"):
@@ -28,7 +28,7 @@ def classify(row, continuity):
         return "unknown"
     if row["speed_mm_s"]:
         return "moving"
-    return "standing" if row["height_mm"] >= 1000 else "seated"
+    return "standing" if row["height_mm"] >= threshold else "seated"
 
 
 def continuity_at(row, now):
@@ -37,11 +37,17 @@ def continuity_at(row, now):
     return row["continuity"]
 
 
-def desk_view(row, now):
+def desk_view(row, now, viewer=None):
     continuity = continuity_at(row, now)
-    status = classify(row, continuity)
-    return dict(row, continuity=continuity, status=status, active_fault=active_fault(row),
-                actionable=status in ("seated", "standing"))
+    claimant = row.get("claimant")
+    threshold = (row["sit_mm"] + row["stand_mm"]) / 2 if claimant else 1000
+    status = classify(row, continuity, threshold)
+    actionable = status in ("seated", "standing")
+    telemetry = {key: value for key, value in row.items()
+                 if key not in ("claimant", "viewer_has_claim", "sit_mm", "stand_mm")}
+    return dict(telemetry, continuity=continuity, status=status, active_fault=active_fault(row),
+                actionable=actionable, claimed_by_me=claimant is not None and claimant == viewer,
+                available_to_claim=bool(row["available"] and actionable and not claimant and not row.get("viewer_has_claim")))
 
 
 class UnknownDesk(Exception):
@@ -167,19 +173,19 @@ class Monitoring:
             await self.poll_once()
             await asyncio.sleep(max(0, 1 - (self.monotonic() - start)))
 
-    async def dashboard(self):
-        rows = await self.desks.list_desks()
+    async def dashboard(self, viewer=None):
+        rows = await self.desks.list_desks(viewer)
         now = self.clock()
         interrupted = self.last_discovery is not None and now - self.last_discovery >= FRESH_FOR
-        return dict(items=[desk_view(row, now) for row in rows],
+        return dict(items=[desk_view(row, now, viewer) for row in rows],
                     monitoring="degraded" if interrupted else self.status, diagnostic=self.diagnostic,
                     last_discovery_at=self.last_discovery)
 
-    async def detail(self, key):
-        row = await self.desks.desk(key)
+    async def detail(self, key, viewer=None):
+        row = await self.desks.desk(key, viewer)
         if row is None:
             raise UnknownDesk()
-        return desk_view(row, self.clock())
+        return desk_view(row, self.clock(), viewer)
 
     async def history(self, key, limit):
         if await self.desks.desk(key) is None:

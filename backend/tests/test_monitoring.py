@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -56,7 +57,7 @@ class MemoryDesks:
         self.rows[key].update(continuity=state, available=state != "offline")
         self.samples.append((key, at, state))
 
-    async def list_desks(self):
+    async def list_desks(self, viewer=None):
         return [r.copy() for r in self.rows.values()]
 
 
@@ -76,7 +77,9 @@ async def test_routes_poll_all_and_read_persisted_state_during_source_failure():
         repo = MemoryDesks()
         monitor = Monitoring(Wifi2BleClient(client, "test"), repo, lambda: clock[0])
         app = FastAPI()
-        app.include_router(routes(monitor, None))
+        def signed_in():
+            return SimpleNamespace(user_id="viewer")
+        app.include_router(routes(monitor, None, None, SimpleNamespace(current=signed_in, write=signed_in)))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://app") as browser:
             assert (await browser.get("/api/desks")).json()["items"] == []
             await monitor.poll_once()

@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import FloorPlan from './FloorPlan'
-import App, { DeskDetail } from './App'
+import { Dashboard, DeskDetail } from './App'
 import * as api from './api'
 
 const data = { desk_id: 'a', name: 'Desk A', status: 'stale', x: 2, y: 1, zone: 'Office',
@@ -43,28 +43,39 @@ it('cancels the old detail request and ignores its late response after selection
   const second = {...data, desk_id:'b', name:'Desk B', x:3}
   vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:[data, second], monitoring:'online'})
   let finishOld, oldSignal
-  vi.spyOn(api, 'fetchHistory').mockImplementation((id, signal) => {
-    if (id === 'b') return Promise.resolve({readings:[], errors:[]})
+  vi.spyOn(api, 'fetchErrors').mockImplementation((id, signal) => {
+    if (id === 'b') return Promise.resolve([])
     oldSignal = signal
     return new Promise(resolve => { finishOld = resolve })
   })
-  await act(async () => root.render(<App />))
+  vi.spyOn(api, 'api').mockResolvedValue({sit_mm:720, stand_mm:1150, sit_limit_min:45})
+  await act(async () => root.render(<Dashboard session={{role:'manager'}} />))
   await act(async () => host.querySelector('[data-desk-id="b"]').click())
   expect(oldSignal.aborted).toBe(true)
-  await act(async () => finishOld({readings:[], errors:[
+  await act(async () => finishOld([
     {generation:1, source_time_s:120, error_code:93, first_observed_at:data.last_seen_at}
-  ]}))
+  ]))
   expect(host.querySelector('article').getAttribute('aria-label')).toBe('Details for Desk B')
   expect(host.querySelector('article').textContent).toContain('No recorded errors.')
 })
 
-it('separates historical E93 and transition rows from current flags', () => {
-  const history = { data: { readings: [
-    {id: 1, observed_at:data.last_seen_at, status:'offline', height_mm:null, speed_mm_s:null}
-  ], errors: [{generation:1, source_time_s:120, error_code:93, first_observed_at:data.last_seen_at}] } }
-  act(() => root.render(<DeskDetail desk={data} history={history} />))
-  expect(host.querySelector('dl').textContent).toContain('Last observed safety flagsNone')
-  expect(host.querySelector('tbody').textContent).toContain('offline——')
+it('shows managers the desk ID and historical errors', () => {
+  const errors = { data: [{generation:1, source_time_s:120, error_code:93, first_observed_at:data.last_seen_at}] }
+  act(() => root.render(<DeskDetail desk={data} manager errors={errors} />))
+  expect(host.querySelector('dl').textContent).toContain('Desk IDa')
   expect(host.querySelector('li').textContent).toContain('E93')
-  expect(host.querySelector('li time').dateTime).toBe(data.last_seen_at)
+  expect(host.textContent).not.toContain('Reading history')
+})
+
+it('shows employees a friendly name even before discovery resolves the desk name', async () => {
+  const desk = {...data, desk_id:'private-id', name:'private-id'}
+  vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:[desk], monitoring:'online'})
+  const errors = vi.spyOn(api, 'fetchErrors')
+  vi.spyOn(api, 'api').mockResolvedValue({sit_mm:720, stand_mm:1150, sit_limit_min:45})
+  await act(async () => root.render(<Dashboard session={{role:'employee'}} />))
+  expect(host.querySelector('article h2').textContent).toBe('Desk 7')
+  for (const hidden of ['private-id', 'Desk ID', 'Reading history', 'Historical errors']) {
+    expect(host.textContent).not.toContain(hidden)
+  }
+  expect(errors).not.toHaveBeenCalled()
 })

@@ -10,6 +10,7 @@ jobs:
       - run: python3 tools/configure.py
       - run: docker compose config --quiet
       - run: docker compose up -d --build --wait --wait-timeout 120
+      - run: docker compose exec -T backend python seed_demo.py
       - run: docker compose exec -T backend alembic current
       - run: docker compose exec -T backend alembic check
       - run: docker compose exec -T backend python -m pytest -q tests
