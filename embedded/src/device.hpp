@@ -10,6 +10,7 @@ struct Event {
 };
 inline uint64_t millis() { return time_us_64() / 1000; }
 void init_outputs();
-void indicate(Output output, uint64_t now, bool restart = false);
+enum class Feedback { none, pending, rejected };
+void indicate(Output output, uint64_t now, bool restart = false, Feedback feedback = Feedback::none);
 void init_button();
 int button_press(uint64_t now); // 3 on debounced press, 1 short or 2 long on release

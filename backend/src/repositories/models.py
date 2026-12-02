@@ -27,6 +27,8 @@ class Telemetry:
 
 class Desk(Telemetry, Base):
     __tablename__ = "desks"
+    read_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    prior_stationary_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("x", "y", name="uq_desks_grid"),)
 
     desk_id: Mapped[str] = mapped_column(primary_key=True)
@@ -88,6 +90,7 @@ class LoginSession(Base):
 
 class PicoDevice(Base):
     __tablename__ = "pico_devices"
+    lease_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     device_id: Mapped[str] = mapped_column(primary_key=True)
     desk_id: Mapped[str] = mapped_column(ForeignKey("desks.desk_id"), unique=True)
     token_hash: Mapped[str] = mapped_column(unique=True)
@@ -97,12 +100,13 @@ class PicoDevice(Base):
 
 class Event(Base):
     __tablename__ = "events"
+    __table_args__ = (Index("ix_events_audience_expiry", "audience", "expires_at"),)
     event_id: Mapped[UUID] = mapped_column(primary_key=True)
     desk_id: Mapped[str] = mapped_column(ForeignKey("desks.desk_id"))
     group_id: Mapped[UUID]
     kind: Mapped[str]
     audience: Mapped[str]
-    command_id: Mapped[UUID | None]
+    command_id: Mapped[UUID | None] = mapped_column(ForeignKey("desk_commands.command_id"))
     reminder_id: Mapped[UUID | None] = mapped_column(ForeignKey("reminders.reminder_id"), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -113,6 +117,7 @@ class Event(Base):
 
 class ConsolePresence(Base):
     __tablename__ = "console_presence"
+    lease_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     session_id: Mapped[UUID] = mapped_column(ForeignKey("login_sessions.session_id", ondelete="CASCADE"), primary_key=True)
     console_id: Mapped[UUID] = mapped_column(primary_key=True)
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -169,3 +174,52 @@ class Reminder(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     response: Mapped[str | None]
     response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+class DeskCommand(Base):
+    __tablename__ = "desk_commands"
+    __table_args__ = (
+        UniqueConstraint("actor_id", "client_request_id", name="uq_command_request"),
+        Index("uq_command_active_desk", "desk_id", unique=True, postgresql_where=text(
+            "state IN ('warning','countdown','dispatch_reserved','moving','uncertain')")),
+    )
+    command_id: Mapped[UUID] = mapped_column(primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"))
+    client_request_id: Mapped[UUID]
+    fingerprint: Mapped[str]
+    desk_id: Mapped[str] = mapped_column(ForeignKey("desks.desk_id"))
+    device_id: Mapped[str | None] = mapped_column(ForeignKey("pico_devices.device_id"))
+    claim_id: Mapped[UUID | None] = mapped_column(ForeignKey("desk_claims.claim_id"))
+    source: Mapped[str]
+    target_mm: Mapped[int]
+    generation: Mapped[int]
+    state: Mapped[str]
+    reason: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reserved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_mm: Mapped[int | None]
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pico_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("events.event_id", use_alter=True, name="fk_cmd_pico_event", deferrable=True, initially="DEFERRED"))
+    dashboard_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("events.event_id", use_alter=True, name="fk_cmd_dashboard_event", deferrable=True, initially="DEFERRED"))
+    pico_receipt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dashboard_receipt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    console_session: Mapped[UUID | None]
+    console_id: Mapped[UUID | None]
+    stable_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stable_mm: Mapped[int | None]
+
+
+class CommandTransition(Base):
+    __tablename__ = "command_history"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    command_id: Mapped[UUID] = mapped_column(ForeignKey("desk_commands.command_id"), index=True)
+    state: Mapped[str]
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None]
+    reviewer_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id"))
+    note: Mapped[str | None]
+    observed_mm: Mapped[int | None]
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

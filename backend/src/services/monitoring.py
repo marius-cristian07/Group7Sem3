@@ -29,10 +29,11 @@ def desk_view(row, now, viewer=None):
         seconds = int((row["last_seen_at"] - row["started_at"]).total_seconds())
         state = row["response"] or ("delivered" if row["delivered_at"] else "pending")
         sitting = dict(seconds=seconds, reminder=state if row["seq"] else None)
+    latest = row.get("latest_command_id")
     telemetry = {key: value for key, value in row.items()
                  if key not in ("claimant", "viewer_has_claim", "sit_mm", "stand_mm", "started_at",
-                                "seq", "response", "delivered_at")}
-    return dict(telemetry, sitting=sitting, continuity=continuity, status=status, active_fault=active_fault(row),
+                                "seq", "response", "delivered_at", "latest_command_id")}
+    return dict(telemetry, latest_command_id=str(latest) if latest else None, sitting=sitting, continuity=continuity, status=status, active_fault=active_fault(row),
                 actionable=actionable, claimed_by_me=claimant is not None and claimant == viewer,
                 available_to_claim=bool(row["available"] and actionable and not claimant and not row.get("viewer_has_claim")))
 
@@ -81,7 +82,7 @@ class Monitoring:
         if row["continuity"] != "offline":
             await self._transition(row["desk_id"], row["generation"], "offline", at)
 
-    async def _record(self, row, snapshot, at):
+    async def _record(self, row, snapshot, at, read_started):
         # A replacement sample arriving exactly at the boundary proves continuity.
         if row["last_seen_at"] is not None and at - row["last_seen_at"] > FRESH_FOR:
             await self._expire(row, at)
@@ -96,7 +97,12 @@ class Monitoring:
             row["last_sample_at"] is None or at - row["last_sample_at"] >= SAMPLE_EVERY
         )
         sample = row["continuity"] != "fresh" or changed or heartbeat or reset
-        async with self.desks.observe(snapshot, at, values, row["generation"] + int(reset), self.epoch, sample) as db:
+        previous = None
+        if (not reset and status in ("seated","standing") and classify(row,row["continuity"]) in ("seated","standing")
+                and row["height_mm"] == snapshot.height_mm and at - row["last_seen_at"] < FRESH_FOR):
+            previous = row["last_seen_at"]
+        async with self.desks.observe(snapshot, at, values, row["generation"] + int(reset), self.epoch,
+                                      sample, read_started, previous) as db:
             await observe_sitting(db, snapshot.desk_id, at, values)
 
     async def _read(self, row, slots):
@@ -105,6 +111,7 @@ class Monitoring:
             if not self._due(key):
                 await self._expire(row, self.clock())
                 return "desk read in backoff"
+            read_started = self.clock()
             try:
                 snapshot = await self.source.read_desk(key)
             except IntegrationError as exc:
@@ -116,7 +123,7 @@ class Monitoring:
                     await self._transition(key, row["generation"], "unknown", self.clock())
                 return "simulator authentication failed (401)" if exc.status == 401 else str(exc)
             self.retry.pop(key, None)
-            await self._record(row, snapshot, self.clock())
+            await self._record(row, snapshot, self.clock(), read_started)
             return None
 
     async def _cycle(self):

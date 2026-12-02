@@ -10,4 +10,4 @@ RUN mkdir config data
 EXPOSE 8000
 STOPSIGNAL SIGINT
 ENTRYPOINT ["python", "simulator/main.py"]
-CMD ["--host", "0.0.0.0", "--port", "8000", "--desks", "2", "--speed", "1", "--no-user-simulation", "--desk-collision-chance", "0", "--desk-poweroff-chance", "0"]
+CMD ["--host", "0.0.0.0", "--port", "8000", "--desks", "7", "--speed", "1", "--no-user-simulation", "--desk-collision-chance", "0", "--desk-poweroff-chance", "0"]

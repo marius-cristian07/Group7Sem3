@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import MovementPanel from './MovementPanel'
 import EventPanel from './EventPanel'
 import AccountPanel, { Login, Ownership } from './AccountPanel'
 import { api, fetchDesks, fetchErrors } from './api'
@@ -33,6 +34,7 @@ function useRefresh(load, id, revision = 0) {
   return result.id === id ? result : { data: null, failed: false }
 }
 
+const loadCommand = (id, signal) => api('commands/' + id, {signal})
 const loadFloor = (_, signal) => fetchDesks(signal)
 
 export function DeskDetail({ desk, errors, manager, children }) {
@@ -73,6 +75,8 @@ export function Dashboard({ session, onLogout }) {
   const [selected, setSelected] = useState(null)
   const desks = floor.data?.items ?? []
   const desk = desks.find(d => d.desk_id === selected) ?? desks[0]
+  const canMove = manager || desk?.claimed_by_me
+  const command = useRefresh(loadCommand, canMove ? desk?.latest_command_id : null, revision)
   const errors = useRefresh(fetchErrors, manager ? desk?.desk_id : null)
   const degraded = floor.failed || floor.data?.monitoring === 'degraded'
   const online = floor.data?.monitoring === 'online'
@@ -99,7 +103,13 @@ export function Dashboard({ session, onLogout }) {
         <EventPanel session={session} desks={desks} />
         {degraded && <p className="notice">{floor.data?.diagnostic || 'Showing the last available desk data.'}</p>}
         {desks.length > 0 && <FloorPlan desks={desks} selected={desk.desk_id} onSelect={setSelected} />}
-        {desk && <DeskDetail desk={desk} manager={manager} errors={errors}><Ownership key={desk.desk_id} desk={desk} session={session} refresh={refresh} /></DeskDetail>}
+        {desk && <DeskDetail desk={desk} manager={manager} errors={errors}><Ownership key={desk.desk_id} desk={desk} session={session} refresh={refresh} />
+          {!canMove && <p>{desks.some(d => d.claimed_by_me)
+            ? 'Release your current desk before claiming this one.'
+            : desk.available_to_claim ? 'Claim this desk to request movement.'
+            : 'Movement controls are available when you hold the active claim for this desk.'}</p>}
+          {canMove && <MovementPanel key={'move-' + desk.desk_id} desk={desk} manager={manager} token={session.csrf_token}
+            command={command} refresh={refresh} />}</DeskDetail>}
         {!floor.data && !floor.failed && <p>Loading desk readings…</p>}
         {floor.data && !desks.length && <p>No desks discovered yet.</p>}
         <AccountPanel session={session} refresh={refresh} onLogout={onLogout} />

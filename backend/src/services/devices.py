@@ -3,7 +3,8 @@ from hashlib import sha256
 from hmac import compare_digest
 from uuid import uuid4
 
-from src.services.accounts import AccountError, Accounts
+from src.services.accounts import AccountError
+from src.services.desk_control import cancel_locked, command_receipt
 
 LEASE = timedelta(seconds=6)
 WARNING = "diagnostic_warning"
@@ -66,33 +67,51 @@ class Devices:
             await db.issue(rows)
         return {r["audience"]:str(r["event_id"]) for r in rows}
 
-    async def snapshot(self, desk=None, actor=None):
+    async def snapshot(self, desk=None, actor=None, device_id=None):
         now = self.clock()
         async with self.repository.transaction() as db:
             events = await db.active("pico" if desk else "dashboard", now, desk,
-                                     actor.user_id if actor and actor.role == "employee" else None)
-            events.sort(key=lambda e: e.kind != WARNING)
-            return {"server_time":now, "items":[public(e) | {"ttl_ms":int((e.expires_at-now).total_seconds()*1000)} for e in events]}
+                                     actor.user_id if actor and actor.role == "employee" else None, device_id)
+            info = await db.command_info([e.command_id for e in events if e.command_id])
+            events.sort(key=lambda e: (e.kind != "movement_warning", e.kind != WARNING))
+            return {"server_time":now, "items":[public(e) | info.get(e.command_id, {}) |
+                    {"ttl_ms":int((e.expires_at-now).total_seconds()*1000)} for e in events]}
 
     async def presence(self, actor, cid, visible):
-        Accounts.require_manager(actor)
         async with self.repository.transaction() as db:
             await db.presence(actor.session_id, cid, self.clock(), visible)
 
-    async def respond(self, eid, action, desk=None, actor=None, cid=None, command=None):
+    async def respond(self, eid, action, desk=None, actor=None, cid=None, command=None, device_id=None):
         async with self.repository.transaction() as db:
+            cmd = await db.commands.for_event(eid)
             reminder = await db.reminder_for_event(eid)
             event = await db.lock_event(eid)
             if not event:
                 fail(404, "unknown_event")
             if actor:
-                Accounts.require_manager(actor)
+                if actor.role != "manager":
+                    claim = await db.commands.claim(cmd.desk_id) if cmd else None
+                    if not claim or cmd.actor_id != actor.user_id or claim.user_id != actor.user_id or cmd.claim_id != claim.claim_id:
+                        fail(403, "own_command_required")
                 seen = await db.console_seen(actor.session_id, cid)
                 if event.audience != "dashboard" or event.command_id != command or not seen or seen + LEASE <= self.clock():
                     fail(403, "visible_console_required")
-            elif event.audience != "pico" or event.desk_id != desk:
-                fail(403, "wrong_audience")
+            else:
+                matches = event.desk_id == desk
+                if cmd:
+                    matches = cmd.device_id == device_id
+                elif device_id is not None:
+                    destination = await db.commands.device(event.desk_id)
+                    matches = destination is not None and destination.device_id == device_id
+                if event.audience != "pico" or not matches:
+                    fail(403, "wrong_audience")
             now = self.clock()
+            if cmd and not actor and action == "cancel":
+                await cancel_locked(db.commands, cmd, now, "device_cancel")
+                event.response, event.response_at = "cancel", event.response_at or now
+                return {"event_id":eid, "result":action}
+            if cmd and action != "delivered":
+                fail(409, "invalid_movement_action")
             if reminder and event.response == action and action in ("snooze", "acknowledge"):
                 return {"event_id":eid, "result":action}
             if now >= event.expires_at:
@@ -100,6 +119,8 @@ class Devices:
             if event.response and event.response != action:
                 fail(409, "event_closed")
             if action == "delivered":
+                if cmd:
+                    await command_receipt(db.commands, cmd, event, now, actor, cid)
                 if actor:
                     await db.receipt(eid, actor.session_id, cid, now)
                 event.delivered_at = event.delivered_at or now

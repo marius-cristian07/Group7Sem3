@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 
-from sqlalchemy import and_, select, true, update
+from sqlalchemy import and_, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.repositories.models import Desk, DeskClaim, DeskError, DeskReading, User, SittingEpisode, Reminder
+from src.repositories.device_routing import movement_device
+from src.repositories.models import Desk, DeskClaim, DeskError, DeskReading, User, SittingEpisode, Reminder, DeskCommand, PicoDevice
 from src.repositories.reminders import ReminderQueries
 
 
@@ -50,12 +51,12 @@ class DeskRepository:
             yield ReminderQueries(session)
 
     @asynccontextmanager
-    async def observe(self, snapshot, at, values, generation, epoch, sample):
+    async def observe(self, snapshot, at, values, generation, epoch, sample, read_started, previous):
         key = snapshot.desk_id
         async with self._transaction() as session:
             current = dict(**values, available=True, continuity="fresh", generation=generation)
             latest = dict(**current, name=snapshot.name, manufacturer=snapshot.manufacturer,
-                          last_seen_at=at, source_epoch=epoch)
+                          last_seen_at=at, source_epoch=epoch, read_started_at=read_started, prior_stationary_at=previous)
             if sample:
                 latest["last_sample_at"] = at
                 session.add(DeskReading(desk_id=key, observed_at=at, **current))
@@ -78,12 +79,17 @@ class DeskRepository:
         has_claim = select(viewer_claim.c.claim_id).where(
             viewer_claim.c.user_id == viewer, viewer_claim.c.released_at.is_(None)).exists()
         active_claim = and_(DeskClaim.desk_id == Desk.desk_id, DeskClaim.released_at.is_(None))
+        viewer_user = User.__table__.alias("viewer_user")
+        manager = select(viewer_user.c.user_id).where(viewer_user.c.user_id == viewer, viewer_user.c.role == "manager").exists()
+        latest_command = (select(DeskCommand.command_id).where(DeskCommand.desk_id == Desk.desk_id,
+                          or_(manager, DeskClaim.user_id == viewer))
+                          .order_by(DeskCommand.created_at.desc()).limit(1).correlate(Desk, DeskClaim).scalar_subquery())
         latest = (select(Reminder.seq, Reminder.response, Reminder.delivered_at)
                   .where(Reminder.episode_id == SittingEpisode.episode_id)
                   .order_by(Reminder.seq.desc()).limit(1).lateral())
-        return (select(Desk.__table__, DeskClaim.user_id.label("claimant"), User.sit_mm, User.stand_mm,
+        return (select(Desk.__table__, movement_device(Desk.desk_id).with_only_columns(PicoDevice.kind).correlate(Desk).scalar_subquery().label("warning_device"), DeskClaim.user_id.label("claimant"), User.sit_mm, User.stand_mm,
                        has_claim.label("viewer_has_claim"), SittingEpisode.started_at, latest.c.seq,
-                       latest.c.response, latest.c.delivered_at)
+                       latest.c.response, latest.c.delivered_at, latest_command.label("latest_command_id"))
                 .outerjoin(DeskClaim, active_claim)
                 .outerjoin(User, DeskClaim.user_id == User.user_id)
                 .outerjoin(SittingEpisode, and_(SittingEpisode.claim_id == DeskClaim.claim_id,

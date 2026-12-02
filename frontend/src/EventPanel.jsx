@@ -1,17 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { api } from './api'
-
-function consoleId() {
-  // getRandomValues also works on the private HTTP test LAN.
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6] & 15) | 64
-  bytes[8] = (bytes[8] & 63) | 128
-  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
-  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-')
-}
+import { api, requestId } from './api'
 
 export default function EventPanel({session, desks}) {
-  const [id] = useState(consoleId)
+  const [id] = useState(requestId)
+  const [error, setError] = useState('')
   const [events, setEvents] = useState([])
   const [now, setNow] = useState(performance.now())
   const receipts = useRef(new Set())
@@ -24,16 +16,17 @@ export default function EventPanel({session, desks}) {
     const presence = show => api('events/heartbeat', {method:'POST', token, signal:AbortSignal.timeout(2000), body:{console_id:id,visible:show}})
     function visibility() {
       lastBeat = -Infinity
-      if (manager && !visible()) presence(false).catch(() => {})
+      if (!visible()) presence(false).catch(() => {})
     }
     async function poll() {
       const start = performance.now()
       try {
         if (visible()) {
-          if (manager && start - lastBeat >= 1900) { await presence(true); lastBeat = start }
+          if (start - lastBeat >= 1900) { await presence(true); lastBeat = start }
           const snapshot = await api('events', {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(2000)])})
           if (!controller.signal.aborted) {
-            const rows = snapshot.items.map(event => ({...event, deadline:start + event.ttl_ms}))
+            const rows = snapshot.items.map(event => ({...event, deadline:start + event.ttl_ms,
+              cancelAt:event.cancel_until ? start + Date.parse(event.cancel_until) - Date.parse(snapshot.server_time) : null}))
             const active = new Set(rows.map(e => e.event_id))
             for (const key of receipts.current) if (!active.has(key)) receipts.current.delete(key)
             setEvents(rows)
@@ -48,15 +41,15 @@ export default function EventPanel({session, desks}) {
     return () => {
       controller.abort(); clearTimeout(timer); clearInterval(clock)
       document.removeEventListener('visibilitychange',visibility)
-      if (manager) presence(false).catch(() => {})
+      presence(false).catch(() => {})
     }
   }, [manager, token, id])
 
   useEffect(() => {
-    if (!manager || !events.length) return
+    if (!events.length) return
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(async () => {
       for (const event of events) {
-        if (document.visibilityState !== 'visible' || event.deadline <= performance.now() ||
+        if ((!manager && !event.command_id) || document.visibilityState !== 'visible' || event.deadline <= performance.now() ||
             receipts.current.has(event.event_id)) continue
         try {
           await api('events/' + event.event_id + '/delivered', {method:'POST', token,
@@ -67,7 +60,16 @@ export default function EventPanel({session, desks}) {
     }) })
     return () => cancelAnimationFrame(frame)
   }, [events, manager, token, id])
-  return events.filter(e => e.deadline > now).map(e => <div role="alert" key={e.event_id} className="notice">
-    Diagnostic warning · {desks.find(d => d.desk_id === e.desk_id && d.name !== d.desk_id)?.name || 'Office desk'}
-  </div>)
+  async function cancel(id) {
+    try {
+      await api('commands/' + id + '/cancel', {method:'POST', token})
+      setError('')
+    } catch (e) { setError(e.message) }
+  }
+  return <>{events.filter(e => e.deadline > now).map(e => <div role="alert" key={e.event_id} className="notice">
+    {e.command_id ? 'Movement warning' : 'Diagnostic warning'} · {desks.find(d => d.desk_id === e.desk_id && d.name !== d.desk_id)?.name || 'Office desk'}
+    {e.command_id && <> · Target {e.target_mm} mm · {e.cancelAt === null ? 'Waiting for warning delivery' :
+      'Dispatch eligible in ' + Math.max(0, Math.ceil((e.cancelAt - now) / 1000)) + ' s'}
+      {' '}<button onClick={() => cancel(e.command_id)}>Cancel this movement</button></>}
+  </div>)}{error && <p role="alert">{error}</p>}</>
 }

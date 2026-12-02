@@ -93,6 +93,18 @@ class Wifi2BleClient:
         except ValidationError:
             raise IntegrationError("invalid discovery response") from None
 
+    async def set_target_mm(self, desk_id: str, target: int) -> int:
+        try:
+            response = await self.http.put(f"{self.desks_path}/{desk_id}/state", json={"position_mm": target},
+                                           follow_redirects=False)
+            response.raise_for_status()
+            body = response.json()
+            if response.status_code != 200 or not isinstance(body, dict) or type(body.get("position_mm")) is not int:
+                raise ValueError()
+            return body["position_mm"]
+        except (httpx.HTTPError, ValueError, UnicodeError):
+            raise IntegrationError("movement result unconfirmed") from None
+
     async def read_desk(self, desk_id: str) -> Snapshot:
         payload = await self._get(f"{self.desks_path}/{desk_id}")
         try:

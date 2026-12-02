@@ -41,7 +41,7 @@ def run(config):
         while not presses.empty():
             press = presses.get()
             if current and not pending and press in ("short","long"):
-                warning = current["kind"] == "diagnostic_warning"
+                warning = current["kind"] in ("diagnostic_warning", "movement_warning")
                 if not warning or press == "short":
                     action = "cancel" if warning else ("snooze" if press == "long" else "acknowledge")
                     pending = dict(event_id=current["event_id"], action=action)
@@ -57,7 +57,7 @@ def run(config):
                 event = next(iter(snapshot["items"]),None)
                 if event != None and now + event["ttl_ms"]/1000 <= time.monotonic(): event = None
                 if event and (not current or current["event_id"] != event["event_id"]):
-                    print(event["event_id"], "red flash + buzzer" if event["kind"]=="diagnostic_warning" else "yellow",flush=True)
+                    print(event["event_id"], "red flash + buzzer" if event["kind"] in ("diagnostic_warning", "movement_warning") else "yellow",flush=True)
                 if current and not event: print("idle",flush=True)
                 current = event
                 if event:

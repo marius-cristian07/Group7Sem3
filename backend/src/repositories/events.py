@@ -1,11 +1,15 @@
 from contextlib import asynccontextmanager
 
-from sqlalchemy import delete, select, update
+from datetime import timedelta
+
+from sqlalchemy import and_, or_, case, func, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
+from src.repositories.commands import CommandQueries
+from src.repositories.device_routing import movement_device
 from src.repositories.desks import StorageError
-from src.repositories.models import ConsolePresence, ConsoleReceipt, DeskClaim, Event, PicoDevice, Reminder
+from src.repositories.models import ConsolePresence, ConsoleReceipt, DeskClaim, DeskCommand, Event, PicoDevice, Reminder
 
 
 class EventRepository:
@@ -24,6 +28,7 @@ class EventRepository:
 class EventQueries:
     def __init__(self, session):
         self.session = session
+        self.commands = CommandQueries(session)
 
     async def device(self, device_id):
         return await self.session.get(PicoDevice, device_id)
@@ -31,16 +36,30 @@ class EventQueries:
     async def provision(self, values):
         await self.session.execute(insert(PicoDevice).values(**values).on_conflict_do_nothing())
 
+    async def command_info(self, ids):
+        if not ids:
+            return {}
+        rows = await self.session.execute(select(DeskCommand.command_id, DeskCommand.target_mm,
+            DeskCommand.state, DeskCommand.cancel_until).where(DeskCommand.command_id.in_(ids)))
+        return {r.command_id: {"target_mm":r.target_mm, "phase":r.state, "cancel_until":r.cancel_until} for r in rows}
+
     async def seen(self, device_id, now):
-        await self.session.execute(update(PicoDevice).where(PicoDevice.device_id == device_id).values(last_seen_at=now))
+        await self.session.execute(update(PicoDevice).where(PicoDevice.device_id == device_id).values(last_seen_at=now,
+            lease_started_at=case((PicoDevice.last_seen_at > now - timedelta(seconds=6),
+                                  func.coalesce(PicoDevice.lease_started_at, now)), else_=now)))
 
     async def issue(self, values):
         await self.session.execute(insert(Event).values(values))
 
-    async def active(self, audience, now, desk=None, owner=None):
+    async def active(self, audience, now, desk=None, owner=None, device_id=None):
         stmt = select(Event).where(Event.audience == audience, Event.expires_at > now, Event.response.is_(None))
         if desk is not None:
-            stmt = stmt.where(Event.desk_id == desk)
+            local_event = Event.desk_id == desk
+            if device_id is not None:
+                destination = movement_device(Event.desk_id).with_only_columns(PicoDevice.device_id).correlate(Event)
+                local_event = destination.scalar_subquery() == device_id
+            stmt = stmt.outerjoin(DeskCommand, DeskCommand.command_id == Event.command_id).where(or_(
+                and_(Event.command_id.is_(None), local_event), DeskCommand.device_id == device_id))
         if owner is not None:
             stmt = stmt.join(DeskClaim, DeskClaim.desk_id == Event.desk_id).where(
                 DeskClaim.user_id == owner, DeskClaim.released_at.is_(None))
@@ -63,9 +82,11 @@ class EventQueries:
 
     async def presence(self, sid, cid, now, visible):
         if visible:
-            stmt = insert(ConsolePresence).values(session_id=sid, console_id=cid, seen_at=now)
+            stmt = insert(ConsolePresence).values(session_id=sid, console_id=cid, seen_at=now, lease_started_at=now)
             await self.session.execute(stmt.on_conflict_do_update(index_elements=["session_id","console_id"],
-                                                                 set_={"seen_at":now}))
+                                                                 set_={"seen_at":now, "lease_started_at":case(
+                        (ConsolePresence.seen_at > now - timedelta(seconds=6),
+                         func.coalesce(ConsolePresence.lease_started_at, now)), else_=now)}))
         else:
             await self.session.execute(delete(ConsolePresence).where(ConsolePresence.session_id == sid,
                                                                     ConsolePresence.console_id == cid))

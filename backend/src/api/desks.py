@@ -42,6 +42,8 @@ class SittingView(BaseModel):
 
 
 class DeskView(TelemetryView):
+    warning_device: Literal["physical", "mock"] | None = None
+    latest_command_id: str | None = None
     sitting: SittingView | None
     desk_id: str
     name: str

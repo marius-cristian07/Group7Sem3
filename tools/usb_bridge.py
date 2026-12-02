@@ -2,6 +2,8 @@
 import argparse
 import http.client
 import json
+import os
+import tempfile
 from pathlib import Path
 import re
 import secrets
@@ -14,7 +16,7 @@ from serial.tools import list_ports
 MAX_LINE = 256
 ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ACTIONS = {"delivered", "acknowledge", "snooze", "cancel"}
-KINDS = {"diagnostic_warning", "diagnostic_nudge", "sitting_reminder"}
+KINDS = {"movement_warning", "diagnostic_warning", "diagnostic_nudge", "sitting_reminder"}
 
 
 class Frames:
@@ -53,7 +55,7 @@ def exchange(port, frames, device_id, op, *fields):
             if (isinstance(reply, list) and len(reply) == 5 and reply[:3] == ["pico", nonce, device_id]
                     and all(isinstance(s, str) for s in reply)):
                 eid, action = reply[3:]
-                if (not eid and not action) or (op == "sync" and ID.fullmatch(eid) and action in ACTIONS):
+                if (not eid and not action) or (ID.fullmatch(eid) and action in ACTIONS and (op == "sync" or action == "cancel")):
                     return eid, action
     raise OSError("Pico handshake timed out")
 
@@ -63,11 +65,40 @@ class BackendUnavailable(Exception):
 
 
 class Backend:
-    def __init__(self, config):
+    def __init__(self, config, directory):
         if config["backend_url"] != "http://localhost:8000" or config["kind"] != "physical":
             raise ValueError("Provision a physical USB profile for http://localhost:8000")
         self.device_id = config["device_id"]
         self.token = config["token"]
+        if not re.fullmatch(r"[A-Za-z0-9]+", self.device_id):
+            raise ValueError("Invalid physical device ID")
+        self.journal = directory / (self.device_id + "-pending-cancel.json")
+
+    def remember_cancel(self, eid):
+        # Commit the board's intent locally before the HTTP request. A lost
+        # response, unplug or bridge restart can then replay the same event ID.
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.journal.parent, delete=False) as file:
+            json.dump(eid, file)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(file.name, self.journal)
+
+    def retry_cancel(self):
+        if self.journal.exists():
+            eid = json.loads(self.journal.read_text())
+            if not isinstance(eid,str) or not ID.fullmatch(eid):
+                raise ValueError("Invalid pending cancellation journal")
+            status, _ = self.request("response", {"event_id":eid, "action":"cancel"})
+            self.journal.unlink()
+            print(f"{self.device_id} {eid} replayed cancel HTTP {status}", flush=True)
+
+    def response(self, eid, action):
+        if action == "cancel":
+            self.remember_cancel(eid)
+        status, _ = self.request("response", {"event_id":eid, "action":action})
+        if action == "cancel":
+            self.journal.unlink()
+        return status
 
     def request(self, route, body=None):
         conn = http.client.HTTPConnection("localhost", 8000, timeout=1)
@@ -89,8 +120,13 @@ class Backend:
 
 
 def sync(port, frames, api, *, heartbeat=True):
+    # Resolve any captured cancellation before renewing either delivery path.
+    api.retry_cancel()
     # A new nonce proves the provisioned board is responding on this open port.
-    exchange(port, frames, api.device_id, "ping")
+    eid, pending = exchange(port, frames, api.device_id, "ping")
+    if pending:
+        forward(port, api, eid, pending)
+        return  # Reconfirm board state before renewing the lease.
     if heartbeat:
         api.request("heartbeat", {})
     start = time.monotonic()
@@ -111,9 +147,13 @@ def sync(port, frames, api, *, heartbeat=True):
     if action:
         if action == "delivered" and eid != selected[0]:
             raise ValueError("Pico delivery ID differs from the active event")
-        status, _ = api.request("response", {"event_id":eid, "action":action})
-        send(port, ["commit", eid, action])
-        print(f"{api.device_id} {eid} {action} HTTP {status}", flush=True)
+        forward(port, api, eid, action)
+
+
+def forward(port, api, eid, action):
+    status = api.response(eid, action)
+    send(port, ["commit" if status == 200 else "reject", eid, action])
+    print(f"{api.device_id} {eid} {action} HTTP {status}", flush=True)
 
 
 def choose_port(setting):
@@ -125,12 +165,13 @@ def choose_port(setting):
     return ports[0]
 
 
-def run(config, override):
-    api = Backend(config)
+def run(config, override, directory):
+    api = Backend(config, directory)
     last_error = None
     delay = 1
     while True:
         try:
+            api.retry_cancel()
             name = choose_port(override or config.get("serial_port"))
             with serial.Serial(name, 115200, timeout=0.05, write_timeout=0.3) as port:
                 port.reset_input_buffer()
@@ -158,7 +199,7 @@ def run(config, override):
                     last_error = ""
                     delay = 1
                     time.sleep(max(0, 1 - (time.monotonic() - start)))
-        except (OSError, ValueError, KeyError, http.client.HTTPException) as exc:
+        except (OSError, ValueError, KeyError, BackendUnavailable, http.client.HTTPException) as exc:
             message = str(exc)
             if message != last_error:
                 print(f"Waiting: {message}", flush=True)
@@ -173,6 +214,6 @@ if __name__ == "__main__":
     parser.add_argument("--port", help="Override the local serial_port, e.g. COM7")
     args = parser.parse_args()
     try:
-        run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.port)
+        run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.port, args.config.resolve().parent)
     except KeyboardInterrupt:
         pass

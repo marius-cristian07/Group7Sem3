@@ -49,7 +49,7 @@ class MemoryDesks:
         return None
 
     @asynccontextmanager
-    async def observe(self, snapshot, at, values, generation, epoch, sample):
+    async def observe(self, snapshot, at, values, generation, epoch, sample, read_started, previous):
         row = self.rows[snapshot.desk_id]
         row.update(values, last_seen_at=at, continuity="fresh", name=snapshot.name, available=True,
                    source_epoch=epoch, generation=generation)

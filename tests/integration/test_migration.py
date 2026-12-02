@@ -79,6 +79,31 @@ def test_upgrade_preserves_stage1_identity_and_history():
             assert snapshot(conn) == before
             assert conn.scalar(text("select version_num from alembic_version")) == "005"
             assert conn.scalar(text("select count(*) from sitting_episodes")) == 0
+        tables += ("sitting_episodes", "reminders")
+        with isolated.begin() as conn:
+            conn.execute(text("""INSERT INTO pico_devices(device_id,desk_id,kind,token_hash,last_seen_at)
+                VALUES ('legacy-pico','legacy-0','physical','fixture',now())"""))
+            conn.execute(text("""INSERT INTO console_presence(session_id,console_id,seen_at)
+                SELECT session_id,gen_random_uuid(),now() FROM login_sessions"""))
+            conn.execute(text("""INSERT INTO sitting_episodes(episode_id,claim_id,started_at,last_valid_at)
+                SELECT gen_random_uuid(),claim_id,now(),now() FROM desk_claims"""))
+            conn.execute(text("""INSERT INTO reminders(reminder_id,episode_id,claim_id,seq,due_at,sent_at)
+                SELECT gen_random_uuid(),episode_id,claim_id,1,now(),now() FROM sitting_episodes"""))
+            conn.execute(text("""INSERT INTO events(event_id,desk_id,kind,audience,group_id,created_at,expires_at,reminder_id)
+                SELECT gen_random_uuid(),'legacy-0','sitting_reminder','pico',reminder_id,now(),now(),reminder_id FROM reminders"""))
+            before = snapshot(conn)
+        subprocess.run(["alembic","upgrade","006"],check=True,env=env)
+        with isolated.connect() as conn:
+            after = snapshot(conn)
+            for table, rows in zip(tables, after):
+                for row in rows:
+                    added = {"desks": ("prior_stationary_at","read_started_at"),
+                             "pico_devices": ("lease_started_at",), "console_presence": ("lease_started_at",)}
+                    for key in added.get(table, ()):
+                        assert row.pop(key) is None
+            assert after == before
+            assert conn.scalar(text("select version_num from alembic_version")) == "006"
+            assert conn.scalar(text("select count(*) from desk_commands")) == 0
     finally:
         isolated.dispose()
         with admin.begin() as conn:

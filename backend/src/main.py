@@ -10,6 +10,9 @@ from fastapi.responses import JSONResponse
 
 from src.api.pico import routes as pico_routes
 from src.api.events import routes as event_routes
+from src.api.commands import routes as command_routes
+from src.repositories.commands import CommandRepository
+from src.services.desk_control import DeskControl
 from src.repositories.events import EventRepository
 from src.services.devices import Devices
 from src.api.auth import BrowserAuth, routes as auth_routes
@@ -34,13 +37,19 @@ def create_app():
     monitor = Monitoring(source, DeskRepository(database.sessions),
                          epoch=os.getenv("SIMULATOR_EPOCH", "initial"))
 
+    control = DeskControl(CommandRepository(database.sessions), source)
+
     @asynccontextmanager
     async def lifespan(app):
         async with client:
             poller = asyncio.create_task(monitor.run())
+            dispatch = asyncio.create_task(control.run())
             try:
                 yield
             finally:
+                dispatch.cancel()
+                with suppress(asyncio.CancelledError):
+                    await dispatch
                 poller.cancel()
                 with suppress(asyncio.CancelledError):
                     await poller
@@ -76,6 +85,7 @@ def create_app():
     accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"])
     auth = BrowserAuth(accounts)
     devices = Devices(EventRepository(database.sessions))
+    app.include_router(command_routes(control, auth))
     app.include_router(pico_routes(devices))
     app.include_router(event_routes(devices, auth))
     app.include_router(auth_routes(auth))

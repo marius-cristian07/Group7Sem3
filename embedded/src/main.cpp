@@ -11,11 +11,13 @@ using View = std::string_view;
 static Event current;
 static char pressed_id[37]{}, action_id[37]{}, delivered_id[37]{};
 static const char *button_action = "";
+static uint64_t rejected_until = 0;
 
 static void tick() {
     const auto now = millis();
     if (now >= current.deadline) current = {};
-    indicate(current.output, now);
+    indicate(current.output, now, false, !strcmp(button_action, "cancel") ? Feedback::pending :
+             (now < rejected_until ? Feedback::rejected : Feedback::none));
     int press = button_press(now);
     if (press == 3) strcpy(pressed_id, current.id);
     if ((press == 1 || press == 2) && current.id[0] && !strcmp(pressed_id, current.id) && !*button_action) {
@@ -59,9 +61,10 @@ static int fields(const char *line, size_t length, View (&out)[5]) {
 static void frame(const char *line, size_t length) {
     View f[5];
     int count = fields(line, length, f);
-    if (count == 3 && f[0] == "commit" && valid_id(f[1])) {
+    if (count == 3 && (f[0] == "commit" || f[0] == "reject") && valid_id(f[1])) {
         if (f[1] == current.id && f[2] == "delivered") strcpy(delivered_id, current.id);
         if (f[1] == action_id && f[2] == button_action) {
+            if (f[0] == "reject" && f[2] == "cancel") rejected_until = millis() + 3000;
             button_action = "";
             action_id[0] = 0;
         }
@@ -81,7 +84,7 @@ static void frame(const char *line, size_t length) {
                 ttl = ttl * 10 + unsigned(c - '0');
             }
             if (!ttl || ttl > 3600000) return;
-            if (f[3] == "diagnostic_warning") next.output = Output::warning;
+            if (f[3] == "diagnostic_warning" || f[3] == "movement_warning") next.output = Output::warning;
             else if (f[3] == "diagnostic_nudge" || f[3] == "sitting_reminder") next.output = Output::yellow;
             else return;
             memcpy(next.id, f[2].data(), 36);
@@ -98,7 +101,10 @@ static void frame(const char *line, size_t length) {
         if (changed && current.output == Output::yellow) sleep_us(350); // Pixel data and latch.
     }
     const char *id = "", *action = "";
-    if (sync && current.id[0] && strcmp(current.id, delivered_id)) {
+    if (!strcmp(button_action, "cancel")) {
+        id = action_id;
+        action = button_action;
+    } else if (sync && current.id[0] && strcmp(current.id, delivered_id)) {
         id = current.id;
         action = "delivered";
     } else if (sync && *button_action) {

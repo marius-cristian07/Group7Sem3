@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -21,7 +22,7 @@ class Port:
     def write(self, payload):
         fields = json.loads(payload)
         self.sent.append(fields)
-        if fields[0] != "commit":
+        if fields[0] not in ("commit","reject"):
             self.buffer.extend(self.respond(fields))
         return len(payload)
 
@@ -43,6 +44,12 @@ class API:
         self.items = items
         self.calls = []
 
+    def retry_cancel(self):
+        pass
+
+    def response(self, eid, action):
+        return self.request("response", {"event_id":eid, "action":action})[0]
+
     def request(self, route, body=None):
         self.calls.append((route, body))
         return 200, {"items":self.items}
@@ -54,6 +61,20 @@ def reply(fields, action="", device="picobricks"):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_cancel_survives_lost_http_reply_and_host_restart(self):
+        config = {"device_id":"test", "token":"fixture", "kind":"physical", "backend_url":"http://localhost:8000"}
+        with tempfile.TemporaryDirectory() as directory:
+            first = bridge.Backend(config, Path(directory))
+            with patch.object(first,"request",side_effect=bridge.BackendUnavailable("offline")):
+                with self.assertRaises(bridge.BackendUnavailable):
+                    first.response(EID,"cancel")
+            restarted = bridge.Backend(config,Path(directory))
+            with patch.object(restarted,"request",return_value=(200,{})) as post:
+                restarted.retry_cancel()
+                restarted.retry_cancel()
+                post.assert_called_once_with("response",{"event_id":EID,"action":"cancel"})
+            self.assertFalse(restarted.journal.exists())
+
     def test_partial_oversized_and_malformed(self):
         frames = bridge.Frames()
         self.assertEqual(list(frames.feed(b"[")), [])
@@ -79,6 +100,14 @@ class BridgeTests(unittest.TestCase):
             {"event_id":EID, "action":action} for action in ("delivered", "snooze", "snooze")])
         self.assertEqual([frame for frame in port.sent if frame[0] == "commit"], [
             ["commit", EID, action] for action in ("delivered", "snooze", "snooze")])
+
+    def test_pending_cancel_is_forwarded_before_heartbeat_or_new_warning(self):
+        for status, result in ((200,"commit"),(409,"reject")):
+            api, port = API([]), Port(lambda fields: reply(fields,"cancel"))
+            api.request = lambda route,body: (api.calls.append((route,body)) or (status,{}))
+            bridge.sync(port, bridge.Frames(), api)
+            self.assertEqual(api.calls, [("response", {"event_id":EID, "action":"cancel"})])
+            self.assertEqual(port.sent[-1], [result,EID,"cancel"])
 
     def test_poll_between_heartbeats_requires_the_board(self):
         api, port = API([]), Port(reply)

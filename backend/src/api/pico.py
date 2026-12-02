@@ -19,8 +19,8 @@ def routes(devices):
         return await devices.authenticate(device_id, token if scheme.lower() == "bearer" else "")
 
     @router.get("/events")
-    async def events(desk=Depends(scoped), first: bool = Query(False)):
-        snapshot = await devices.snapshot(desk=desk)
+    async def events(device_id: str, desk=Depends(scoped), first: bool = Query(False)):
+        snapshot = await devices.snapshot(desk=desk, device_id=device_id)
         if first:
             snapshot["items"] = snapshot["items"][:1]
         return snapshot
@@ -30,7 +30,7 @@ def routes(devices):
         return await devices.heartbeat(device_id)
 
     @router.post("/response")
-    async def respond(data: DeviceResponse, desk=Depends(scoped)):
-        return await devices.respond(data.event_id, data.action, desk=desk)
+    async def respond(device_id: str, data: DeviceResponse, desk=Depends(scoped)):
+        return await devices.respond(data.event_id, data.action, desk=desk, device_id=device_id)
 
     return router

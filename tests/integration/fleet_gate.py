@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -45,6 +46,75 @@ def wait_for(check, description, timeout=15):
     raise AssertionError("Timed out waiting for " + description)
 
 
+def movement_gate(page, browser, scratch, prefix, env, api, frontend, desk):
+    """The real mock receives red while a hidden manager console withholds its receipt."""
+    origin = f"http://127.0.0.1:{frontend}"
+    cfg = dict(device_id="browsermock", kind="mock", desk_id=desk, token=secrets.token_urlsafe(32))
+    subprocess.run(prefix + ["exec","-T","backend","python","-m","src.device_admin","provision"],
+                   cwd=ROOT,env=env,input=json.dumps(cfg),text=True,check=True)
+    file = scratch/"browser-mock.json"
+    file.write_text(json.dumps(cfg | {"backend_url":f"http://127.0.0.1:{api}"}))
+    def put_count():
+        logs = subprocess.check_output(prefix + ["logs","simulator"],cwd=ROOT,env=env,text=True)
+        return logs.count(f"method=PUT desk={desk} ")
+    employee = browser.new_context()
+    with (scratch/"mock.log").open("w") as log:
+        proc = subprocess.Popen([sys.executable,str(ROOT/"tools/mock-pico/main.py"),str(file)],
+                                stdout=log,stdin=subprocess.DEVNULL)
+        try:
+            def online():
+                out = subprocess.check_output(prefix + ["exec","-T","backend","python","-m","src.device_admin",
+                                                        "status","browsermock"],cwd=ROOT,env=env,text=True)
+                return json.loads(out)["online"]
+            wait_for(online, "mock heartbeat")
+            http = employee.request
+            auth = http.post(origin+"/api/auth/login",headers={"Origin":origin},data={
+                "email":env["DEMO_EMPLOYEE_A_EMAIL"],"password":env["DEMO_EMPLOYEE_A_PASSWORD"]}).json()
+            headers = {"Origin":origin,"X-CSRF-Token":auth["csrf_token"]}
+            path = origin+"/api/desks/"+desk
+            before = put_count()
+            def move(expected):
+                reply = http.post(path+"/move",headers=headers,data={"target_mm":744,"client_request_id":str(uuid.uuid4())})
+                assert reply.status == expected
+                return reply.json()
+            move(403)
+            assert http.post(path+"/claim",headers=headers).ok
+            invalid = http.post(path+"/move",headers=headers,data={"target_mm":744.5,"client_request_id":str(uuid.uuid4())})
+            assert invalid.status == 422
+            page.evaluate("""() => { Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+                                      document.dispatchEvent(new Event('visibilitychange')) }""")
+            def result(c, state, timeout):
+                end = time.monotonic() + timeout
+                last = None
+                while time.monotonic() < end:
+                    reply = http.get(origin + "/api/commands/" + c["command_id"])
+                    assert reply.ok, reply.status
+                    row = reply.json()
+                    if row["state"] != last:
+                        print("Movement gate", row["state"], row["reason"], flush=True)
+                        last = row["state"]
+                    if last == state:
+                        return row
+                    assert last in ("warning", "countdown", "dispatch_reserved", "moving"), row["reason"]
+                    page.wait_for_timeout(250)
+                raise AssertionError(f"Expected {state}, last state {last}")
+            blocked = result(move(202),"blocked",35)
+            assert blocked["reason"]=="receipt_timeout" and blocked["pico_receipt_at"]
+            assert blocked["dashboard_receipt_at"] is None and put_count()==before
+            page.evaluate("""() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')) }""")
+            c = move(202)
+            page.get_by_role("alert").filter(has_text="Movement warning").wait_for()
+            done = result(c,"completed",85)
+            assert done["source"]=="personal" and done["accepted_mm"]==done["observed_mm"]==744
+            assert put_count()==before+1
+            assert http.delete(path+"/claim",headers=headers).ok
+            print("Hidden manager: mock receipt only, blocked with zero PUTs. Visible manager: personal move settled with one PUT.",flush=True)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+            employee.close()
+
+
 def run(scratch):
     data = scratch / "data"
     data.mkdir()
@@ -60,6 +130,7 @@ def run(scratch):
     project = "fleet-gate-" + uuid.uuid4().hex
     env = dict(os.environ, BACKEND_PORT="127.0.0.1:0", FRONTEND_PORT="127.0.0.1:0",
                DEMO_MANAGER_EMAIL="manager@gate.test", DEMO_MANAGER_PASSWORD=secrets.token_urlsafe(24),
+               DEMO_EMPLOYEE_A_EMAIL="employee@gate.test", DEMO_EMPLOYEE_A_PASSWORD=secrets.token_urlsafe(24),
                SIMULATOR_API_KEY=key, SIMULATOR_EPOCH="initial")
     prefix = ["docker", "compose", "-p", project, "-f", "compose.yaml", "-f", str(override)]
 
@@ -124,6 +195,7 @@ def run(scratch):
             page.wait_for_timeout(2500)
             assert 200 in received
             print("Hidden document withheld receipt; visible rendered warning received HTTP 200", flush=True)
+            movement_gate(page,browser,scratch,prefix,env,api,frontend,ids[0])
             page.get_by_role("button", name="Claim desk", exact=True).click()
             page.get_by_text("Claimed by you", exact=False).wait_for()
             page.get_by_label("Sitting limit (minutes)").fill("37")
@@ -136,7 +208,7 @@ def run(scratch):
             assert page.get_by_label("Sitting limit (minutes)").input_value() == "37"
             positions = {key: (row["x"], row["y"]) for key, row in desks().items()}
             assert positions == {ids[0]: (0, 0), ids[1]: (1, 0)}
-            targets = dict.fromkeys(ids, 680)
+            targets = {key: row['height_mm'] for key,row in desks().items()}
             latencies = []
             for n in range(10):
                 key = ids[n % 2]
@@ -248,8 +320,8 @@ def run(scratch):
         assert read(error_path)["items"] == errors
         assert read("/api/users/me/preferences")["sit_limit_min"] == 37
         assert desks()[migrating_claim]["claimed_by_me"]
-        assert compose("exec", "-T", "backend", "alembic", "current") == "005 (head)"
-        print("Restart: revision 005, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
+        assert compose("exec", "-T", "backend", "alembic", "current") == "006 (head)"
+        print("Restart: revision 006, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
     finally:
         compose("down", "--volumes")
         assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == fixture_hash
