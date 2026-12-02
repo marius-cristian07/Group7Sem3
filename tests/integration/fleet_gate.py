@@ -123,6 +123,8 @@ def run(scratch):
     keys.write_text(json.dumps([key]))
     override = scratch / "gate.json"
     override.write_text(json.dumps({"services": {"simulator": {
+        "command": ["--host","0.0.0.0","--port","8000","--desks","2","--speed","1","--no-user-simulation",
+                    "--desk-collision-chance","0","--desk-poweroff-chance","0"],
         "ports": ["127.0.0.1::8000"], "volumes": [
             {"type": "bind", "source": str(data), "target": "/opt/wifi2ble/data"},
             {"type": "bind", "source": str(keys), "target": "/opt/wifi2ble/config/api_keys.json", "read_only": True}
