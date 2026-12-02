@@ -1,0 +1,20 @@
+name: Stage 1
+on: [push, pull_request]
+jobs:
+  vertical-slice:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: smartoffice-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/configure.py
+      - run: docker compose config --quiet
+      - run: docker compose up -d --build --wait --wait-timeout 120
+      - run: docker compose exec -T backend alembic current
+      - run: docker compose exec -T backend alembic check
+      - run: docker compose exec -T backend python -m pytest -q tests
+      - run: docker compose cp tests/integration backend:/tmp/integration
+      - run: docker compose exec -T backend python -m pytest -q /tmp/integration
+      - run: docker compose exec -T frontend npm run build
+      - if: always()
+        run: docker compose down --volumes

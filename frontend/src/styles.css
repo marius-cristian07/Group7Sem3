@@ -1,0 +1,33 @@
+:root { font-family: Inter, "Segoe UI", sans-serif; color: #173a35; background: #f3f5ef; font-synthesis: none; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { display: flex; align-items: center; gap: .65rem; background: #173a35; color: #fff; padding: 1.05rem max(6vw, 1rem); font-size: 1.15rem; font-weight: 650; }
+.brand-mark { display: grid; place-items: center; color: #15362f; border-radius: .35rem; background: #c9eda5; width: 1.8rem; height: 1.8rem; }
+main { width: min(58rem, 90%); margin: clamp(2rem, 7vw, 5rem) auto; }
+.page-title, .card-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.4rem); letter-spacing: -.05em; font-weight: 600; }
+h2 { font-size: 1.35rem; letter-spacing: -.03em; }
+.signal { display: inline-flex; align-items: center; gap: .5rem; font-size: .88rem; font-weight: 600; }
+.signal::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: #7e8b88; }
+.online::before { background: #29805a; }
+.warning::before { background: #b66b16; }
+article { background: #fff; border: 1px solid #c9d4c9; border-radius: .75rem; margin-top: 1.8rem; overflow: hidden; }
+.card-title, dl { padding: 1.35rem clamp(1.2rem, 4vw, 2rem); }
+.zone { color: #52635b; background: #eef2e9; padding: .3rem .7rem; border-radius: .3rem; font-size: .85rem; }
+.measurement { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 2rem; background: #edf2e8; padding: 2rem clamp(1.2rem, 4vw, 2rem); }
+.label, dt { color: #50665a; font-size: .9rem; }
+.height { font-size: clamp(3rem, 9vw, 5.7rem); font-weight: 550; letter-spacing: -.065em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.height small { font-size: .28em; letter-spacing: 0; font-weight: 450; }
+.elevation { position: relative; height: 8rem; border-bottom: 1px solid #758a78; background: repeating-linear-gradient(0deg, transparent 0 23px, #dbe5d7 23px 24px); }
+.table { position: absolute; bottom: 0; width: 78%; left: 11%; }
+.tabletop, .leg { position: absolute; background: #426154; }
+.tabletop { width: 100%; height: 6px; border-radius: 2px; }
+.leg { width: 5px; height: 100%; }
+.left { left: 10%; }
+.right { right: 10%; }
+dl { display: flex; gap: 1rem 4rem; flex-wrap: wrap; margin: 0; }
+dd { margin: .35rem 0 0; font-variant-numeric: tabular-nums; }
+.id { font-family: "IBM Plex Mono", Consolas, monospace; }
+.notice, main > p { margin-top: 1rem; }
+@media (max-width: 460px) { .measurement { grid-template-columns: 1.2fr 1fr; gap: 1rem; } .elevation { height: 5rem; } }

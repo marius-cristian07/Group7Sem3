@@ -1,5 +1,75 @@
 # SmartOffice · Group 7
 
+## Stage 1 ? One persisted desk
+
+From the repository root, run these commands in PowerShell or a POSIX shell. Use Docker in Linux-container mode and Python 3 for local configuration. The setup command also upgrades an existing Stage 0 configuration. It keeps existing credentials, generates missing local secrets, and checks that the backend and simulator share a key.
+
+~~~sh
+python tools/configure.py
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose exec backend alembic current
+~~~
+
+Open the [desk monitor](http://localhost:5173) or [desk API](http://localhost:8000/api/desks). The dashboard shows the desk ID, observed height in mm and observation time in UTC. The clean simulator starts with two desks. One backend worker reads the first sorted ID, using one timeout-bound HTTP client. It waits two seconds between polls. Each successful observation updates the latest desk and inserts its reading in one PostgreSQL transaction. Browser refreshes read saved data through the Vite proxy.
+
+**Runtime and configuration.** PostgreSQL and the simulator use internal Compose DNS. Only Vite (5173) and FastAPI (8000) publish host ports. Override `FRONTEND_PORT` and `BACKEND_PORT` for parallel projects. `.env.example` lists the database settings, simulator URL and key, application secret reserved for later stages, and optional Pico address. Credentials belong in the ignored `.env` and `.local/api_keys.json`. The backend constructs its connection URL from separate values. When entering a password with literal dollar signs in a Compose env file, enclose the value in single quotes.
+
+**Migration 001.** `desks` stores identity, grid coordinates, configured 680?1320 mm limits and the latest telemetry. `desk_readings` stores the observation timestamp, source state, four safety flags and counters. Each reading references its desk. Coordinates are unique and readings are indexed by desk ID and observation time. The initial generation is 1. Baseline posture is reserved for Stage 2. `status` currently carries the vendor status. The API also returns a top-level `monitoring` value of `starting`, `online` or `degraded`. An empty database returns HTTP 200 with `items: []`.
+
+**Health and fixtures.** `/api/health/live` checks the backend process. `/api/health/ready` checks PostgreSQL, revision 001 and both tables. An unavailable simulator changes monitoring to degraded while the API continues serving the last observation. The simulator health check performs authenticated, read-only discovery inside its container. Its active data is disposable across container recreation. The shipped snapshot stays at a separate fixture path. PostgreSQL uses the project-scoped named `postgres_data` volume. Use `docker compose down` followed by `docker compose up -d` to preserve the database.
+
+### Reproduce the Stage 1 gate
+
+Use a fresh clone configured as above and a **dedicated disposable project**. Example shell settings:
+
+~~~sh
+export COMPOSE_PROJECT_NAME="so-test-$(python -c 'import uuid; print(uuid.uuid4().hex)')"
+export BACKEND_PORT=18000 FRONTEND_PORT=15173
+~~~
+
+~~~powershell
+$env:COMPOSE_PROJECT_NAME = 'so-test-' + [guid]::NewGuid().ToString('N')
+$env:BACKEND_PORT = '18000'
+$env:FRONTEND_PORT = '15173'
+~~~
+
+In that terminal start the stack and run the same checks as CI:
+
+~~~sh
+docker compose config --quiet
+docker compose up -d --build --wait --wait-timeout 120
+docker compose ps
+docker compose exec -T backend alembic current
+docker compose exec -T backend alembic check
+docker compose exec -T backend python -m pytest -q tests
+docker compose cp tests/integration backend:/tmp/integration
+docker compose exec -T backend python -m pytest -q /tmp/integration
+docker compose exec -T frontend npm run build
+~~~
+
+The integration test makes authenticated discovery and detail requests from inside the backend, then compares the vendor height with the latest desk and the timestamp-matched reading in PostgreSQL and the desk API through Vite. Open the dashboard on the selected frontend port to confirm the same desk and height. Run `docker compose stop simulator`, wait for the monitoring status to change, and reload the dashboard. Compare its time and height with the last saved reading. Run `docker compose down`, then `docker compose up -d --wait` and `docker compose exec -T backend alembic current`. Check the earlier observation still exists. With the default local database name/user, inspect recent readings with:
+
+~~~sh
+docker compose exec -T database psql -U smartoffice -d smartoffice -c "select id, desk_id, observed_at, height_mm from desk_readings order by id desc limit 10"
+~~~
+
+**Disposable reset.** After verifying that `docker compose ls` identifies your specific test project, use `docker compose -p YOUR_DISPOSABLE_PROJECT down --volumes` to remove its database. CI creates a unique project per run and removes only its own volume. A normal project shutdown preserves readings.
+
+### Stage 1 acceptance record · 2 December 2026
+
+The Stage 0 checkpoint is `f4937a0`. The commands above ran from a fresh local Git checkout of the Stage 1 candidate, with generated credentials, an empty project-specific PostgreSQL volume and cached base images. The separate review stack used the default ports throughout testing.
+
+- **Startup and migration.** Compose 5.4.0 validated the configuration. Build plus startup to four healthy services took **43.81 seconds**. Alembic reported `001 (head)` and `alembic check` found no schema changes. The six backend tests and one cross-service test passed. The frontend production build passed.
+- **Visible reading.** In the disposable project, the test client running inside the backend discovered two IDs and moved the first virtual desk from 680 to 744 mm. The vendor reported 744 mm at zero speed. PostgreSQL, the desk API and headless Chrome 158 all reported **744 mm** for `cd:fb:1a:53:fb:e6`. The browser's observation at `2026-12-02T18:42:30.305175Z` matched a history row at that exact timestamp.
+- **Outage and persistence.** After stopping the simulator and reloading Chrome, the page showed “Monitoring interrupted” and the final saved **744 mm** at `2026-12-02T18:42:32.333173Z`. Liveness and readiness both returned 200. After Compose down/up, PostgreSQL still had **24 readings**, latest row ID 24, the same latest timestamp and revision 001. When polling resumed, the recreated clean simulator reported 680 mm and the earlier 744 mm reading remained queryable.
+- **Empty and unavailable database.** A separate empty database with the simulator absent returned HTTP 200 with `items: []` and degraded monitoring. Temporarily removing a required table from the test schema made readiness return 503. Stopping that database also returned readiness 503. Liveness remained 200 in both cases.
+- **Stage 0 regression.** The README doctest passed on new clean and seeded containers. The clean desk settled at 744 mm in 2.87 seconds. The seeded run returned seven online and the stored collision. Both shutdowns exited 0 and saved the expected independent settings. The captured Stage 1 service logs also passed a scan for local secret values and raw vendor paths.
+- **Versions.** PostgreSQL 17.9, CPython 3.13.7, FastAPI 0.121.3, SQLAlchemy 2.0.45, Alembic 1.17.2, psycopg 3.2.12, HTTPX 0.28.1 and Uvicorn 0.38.0. Frontend used Node 22.16.0, npm 10.9.2, React 19.2.0 and Vite 7.3.8. `pip check` passed and npm reported zero known vulnerabilities for the resolved frontend dependencies during the build.
+
+The CI commands passed locally. A hosted GitHub Actions run and independent team review remain unverified. The group accepted prior Pico use for this stage. No new board measurements were taken.
+
 ## Stage 0 review
 
 This baseline exercises the teacher’s WiFi2BLE simulator over HTTP. The group accepted prior successful Pico use for Stage 1 entry and waived a repeat wiring check. The inventory below distinguishes the software evidence from physical measurements that were not recorded in this run.
@@ -26,23 +96,7 @@ Source archive SHA-256: `d5e7d31ca3d060a4ec0b1a3d63db4bda442494fcd4375c1bb177ee9
 Use Docker in Linux-container mode and Python 3 (the commands use `python`). Start in the Git root containing this README. Initial setup is shared by POSIX shells and PowerShell. Run the first command once per fresh clone. It creates a random URL-safe development key in a JSON array and the same `SIMULATOR_API_KEY` in the local backend environment file. Both files are ignored and outside the `simulator` build context.
 
 ~~~sh
-python -c "
-import json, secrets
-from pathlib import Path
-Path('.local').mkdir(exist_ok=True)
-keyfile = Path('.local/api_keys.json')
-if Path('.env').exists():
-    raise SystemExit('Local .env already exists. Keep the existing configuration.')
-if keyfile.exists():
-    key, = json.loads(keyfile.read_text())
-else:
-    key = secrets.token_hex(32)
-    with keyfile.open('x') as out:
-        json.dump([key], out)
-template = Path('.env.example').read_text()
-with Path('.env').open('x') as out:
-    out.write(template.replace('SIMULATOR_API_KEY=', 'SIMULATOR_API_KEY=' + key))
-"
+python tools/configure.py
 docker build -f simulator/Dockerfile -t smartoffice-stage0:baseline simulator
 ~~~
 

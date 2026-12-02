@@ -1,0 +1,79 @@
+services:
+  database:
+    image: postgres:17.9-bookworm@sha256:47f917f7409eacd22fc5dfb1dee634e1b55cf0c01d1a7eb701be2227a03e0641
+    environment:
+      POSTGRES_DB: ${DB_NAME:?configure DB_NAME}
+      POSTGRES_USER: ${DB_USER:?configure DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?configure DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  simulator:
+    build: ./simulator
+    volumes:
+      - type: bind
+        source: ./.local/api_keys.json
+        target: /opt/wifi2ble/config/api_keys.json
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_signal: SIGINT
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import http.client, json, sys
+          with open('config/api_keys.json') as f:
+              key = json.load(f)[0]
+          c = http.client.HTTPConnection('localhost', 8000, timeout=1)
+          c.request('GET', '/api/v2/' + key + '/desks')
+          r = c.getresponse()
+          sys.exit(0 if r.status == 200 and isinstance(json.load(r), list) else 1)
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  backend:
+    build: ./backend
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DB_NAME: ${DB_NAME:?configure DB_NAME}
+      DB_USER: ${DB_USER:?configure DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD:?configure DB_PASSWORD}
+      DB_HOST: database
+      SIMULATOR_BASE_URL: ${SIMULATOR_BASE_URL:?configure SIMULATOR_BASE_URL}
+      SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:?configure SIMULATOR_API_KEY}
+      APP_SECRET: ${APP_SECRET:?configure APP_SECRET}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/ready', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    depends_on:
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5173').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
