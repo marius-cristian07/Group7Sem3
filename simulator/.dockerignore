@@ -1,0 +1,11 @@
+**
+!vendor/
+!vendor/LICENSE
+!vendor/data/
+!vendor/data/desks_state.json
+!vendor/simulator/
+!vendor/simulator/desk.py
+!vendor/simulator/desk_manager.py
+!vendor/simulator/main.py
+!vendor/simulator/simple_rest_server.py
+!vendor/simulator/users.py

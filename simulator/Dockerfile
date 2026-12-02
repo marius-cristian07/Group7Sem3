@@ -1,0 +1,13 @@
+FROM python:3.13.7-slim
+
+WORKDIR /opt/wifi2ble
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY vendor/LICENSE ./LICENSE
+COPY vendor/simulator/ ./simulator/
+COPY vendor/data/desks_state.json fixtures/desks_state.json
+RUN mkdir config data
+
+EXPOSE 8000
+STOPSIGNAL SIGINT
+ENTRYPOINT ["python", "simulator/main.py"]
+CMD ["--host", "0.0.0.0", "--port", "8000", "--desks", "2", "--speed", "1", "--no-user-simulation", "--desk-collision-chance", "0", "--desk-poweroff-chance", "0"]

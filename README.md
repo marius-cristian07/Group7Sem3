@@ -1,1 +1,231 @@
-# Group7Sem3
+# SmartOffice · Group 7
+
+## Stage 0 review
+
+This baseline exercises the teacher’s WiFi2BLE simulator over HTTP. The group accepted prior successful Pico use for Stage 1 entry and waived a repeat wiring check. The inventory below distinguishes the software evidence from physical measurements that were not recorded in this run.
+
+### Decisions from the source review
+
+- The proposal requires one physical Pico W for the prototype, a yellow reminder, a flashing red warning with sound, and local user input. Neither the proposal nor the handoff supplies an accessory revision, GPIO map, buzzer type, or reachable LAN. Record these from the course kit below. Physical LINAK desk access is optional.
+- The handoff sketches a four-service environment first. The plan puts the simulator baseline first. The simulator is an external system at the data-access/integration boundary. In later stages the backend adapter will call it, business services will own movement decisions, and the dashboard and Pico will use the presentation/API layer.
+- Start the teacher program as a process from its runtime root. It parses arguments at module scope and resolves `config/api_keys.json` and `data/desks_state.json` against the working directory. Running it directly in the tracked vendor directory would use and eventually rewrite the teaching fixture.
+- `--desks` specifies a minimum. A saved state restores the clock speed and both fault probabilities. Disabling users alone leaves the power-off thread running. The clean profile uses empty writable data, two desks, speed 1, simulated users off and both fault chances 0. The seeded profile copies the seven-desk snapshot to its own writable data and restores speed 60 and probabilities 0.03/0.03. Discovery returns only currently online desks.
+- Use literal colon-separated IDs and a path without a query string. The handler splits the raw path. Discovery returns IDs, full reads return four sections, and a successful PUT reports the accepted target. Poll fresh state until position equals target and speed is zero. A historical E93 can appear on a healthy clean desk.
+
+### Teacher import and local diff
+
+Source archive SHA-256: `d5e7d31ca3d060a4ec0b1a3d63db4bda442494fcd4375c1bb177ee9ffc01dd9b`.
+`simulator/vendor` contains the five Python modules, MIT license (Krzysztof Sierszecki, SDU, 2024), upstream README, OpenAPI and original JSON fixture. The archive’s Git metadata, editor settings, configuration, certificates and smoke script with a demo key were excluded.
+
+- `simulator/main.py` adds `--host`, default `localhost`. The image passes `0.0.0.0` and starts Python directly as PID 1 on port 8000.
+- `simulator/simple_rest_server.py` removes request/body dumps and suppresses the standard HTTP handler's raw access/error text. Its replacement access record contains the method, a desk ID of the expected form when available, HTTP status and milliseconds to response headers. Vendor startup, movement and persistence diagnostics remain available.
+- Desk motion, users, state manager, wire routes and payloads retain the teacher implementation. The Docker context allowlist admits just the runtime, license and fixture. The image stores the fixture at `/opt/wifi2ble/fixtures/desks_state.json`. Its active `data/` starts empty. Docker sends SIGINT on stop so worker threads join and save state.
+
+## Reproduce the baseline
+
+Use Docker in Linux-container mode and Python 3 (the commands use `python`). Start in the Git root containing this README. Initial setup is shared by POSIX shells and PowerShell. Run the first command once per fresh clone. It creates a random URL-safe development key in a JSON array and the same `SIMULATOR_API_KEY` in the local backend environment file. Both files are ignored and outside the `simulator` build context.
+
+~~~sh
+python -c "
+import json, secrets
+from pathlib import Path
+Path('.local').mkdir(exist_ok=True)
+keyfile = Path('.local/api_keys.json')
+if Path('.env').exists():
+    raise SystemExit('Local .env already exists. Keep the existing configuration.')
+if keyfile.exists():
+    key, = json.loads(keyfile.read_text())
+else:
+    key = secrets.token_hex(32)
+    with keyfile.open('x') as out:
+        json.dump([key], out)
+template = Path('.env.example').read_text()
+with Path('.env').open('x') as out:
+    out.write(template.replace('SIMULATOR_API_KEY=', 'SIMULATOR_API_KEY=' + key))
+"
+docker build -f simulator/Dockerfile -t smartoffice-stage0:baseline simulator
+~~~
+
+Choose a fresh run identifier in the current terminal. Each run gets two private writable container filesystems and two ephemeral loopback ports. Existing runs can stay up.
+
+**POSIX shell**
+
+~~~sh
+run="so-$(python -c 'import uuid; print(uuid.uuid4().hex)')"
+export SMARTOFFICE_RUN="$run"
+~~~
+
+**PowerShell**
+
+~~~powershell
+$run = 'so-' + [guid]::NewGuid().ToString('N')
+$env:SMARTOFFICE_RUN = $run
+~~~
+
+**Both shells** — run each command from the same terminal. Stop if a command fails. `docker cp` seeds only the newly created second container. `--mount` requires the local key file to exist.
+
+~~~sh
+docker run -d --name "$run-clean" -p 127.0.0.1::8000 --mount "type=bind,source=$PWD/.local/api_keys.json,target=/opt/wifi2ble/config/api_keys.json,readonly" smartoffice-stage0:baseline
+docker create --name "$run-seeded" -p 127.0.0.1::8000 --mount "type=bind,source=$PWD/.local/api_keys.json,target=/opt/wifi2ble/config/api_keys.json,readonly" smartoffice-stage0:baseline
+docker cp simulator/vendor/data/desks_state.json "$run-seeded:/opt/wifi2ble/data/desks_state.json"
+docker start "$run-seeded"
+python -m doctest -f README.md
+~~~
+
+The executable transcript below checks the isolated HTTP servers. It makes one 744 mm request on the first clean virtual desk and one out-of-range request on the second to check clamping. Run it once per fresh pair. A successful doctest exits 0 and saves the observed bodies, statuses and timing to `.local/<run>-wire.txt` with credentials replaced by labels. Repeat with a new run identifier to test another clean start.
+
+~~~pycon
+>>> import http.client, json, os, secrets, subprocess, time
+>>> from pathlib import Path
+>>> run = os.environ["SMARTOFFICE_RUN"]
+>>> def docker(*args):
+...     return subprocess.check_output(["docker", *args], stderr=subprocess.STDOUT, text=True)
+>>> def port(profile):
+...     return int(docker("port", run + "-" + profile, "8000/tcp").strip().rsplit(":", 1)[1])
+>>> ports = {name: port(name) for name in ("clean", "seeded")}
+>>> key, = json.loads(Path(".local/api_keys.json").read_text())
+>>> assert ("SIMULATOR_API_KEY=" + key) in Path(".env").read_text().splitlines()
+>>> wrong = secrets.token_hex(32)
+>>> trace = []
+>>> def request(method="GET", suffix="", *, profile="clean", token=key, payload=None):
+...     path = "/api/v2/" + token + "/desks" + suffix
+...     conn = http.client.HTTPConnection("127.0.0.1", ports[profile], timeout=3)
+...     try:
+...         conn.request(method, path, json.dumps(payload) if payload is not None else None,
+...                      {"Content-Type": "application/json"})
+...         response = conn.getresponse()
+...         data = json.loads(response.read())
+...         label = "<local>" if token == key else "<wrong>"
+...         trace.append(f"{profile} {method} /api/v2/{label}/desks{suffix} -> {response.status} {json.dumps(data)}")
+...         return response.status, data
+...     finally:
+...         conn.close()
+>>> def discover(profile):
+...     for attempt in range(40):
+...         try:
+...             return request(profile=profile)
+...         except ConnectionError:
+...             if attempt == 39:
+...                 raise
+...             time.sleep(0.25)
+>>> first, second = "cd:fb:1a:53:fb:e6", "ee:62:5b:b8:73:1d"
+>>> assert discover("clean") == (200, [first, second])
+>>> status, desk = request(suffix="/" + first)
+>>> assert status == 200 and set(desk) == {"config", "state", "usage", "lastErrors"}
+>>> assert desk["state"]["position_mm"] == 680 and desk["state"]["speed_mms"] == 0
+>>> assert desk["state"]["status"] == "Normal" and not desk["state"]["isAntiCollision"]
+>>> assert {"time_s": 120, "errorCode": 93} in desk["lastErrors"]
+>>> start = time.monotonic()
+>>> assert request("PUT", "/" + first + "/state", payload={"position_mm": 744}) == (200, {"position_mm": 744})
+>>> while time.monotonic() - start < 10:
+...     status, state = request(suffix="/" + first + "/state")
+...     assert status == 200
+...     if (state["position_mm"], state["speed_mms"]) == (744, 0):
+...         break
+...     time.sleep(0.25)
+... else:
+...     raise AssertionError("Desk did not settle at 744 mm within 10 seconds")
+>>> trace.append(f"settled after {time.monotonic() - start:.2f} s")
+>>> assert request(suffix="/00:00:00:00:00:00")[0] == 404
+>>> assert request(token=wrong)[0] == 401
+>>> assert request("POST")[0] == 405
+>>> assert request("PUT", "/" + second + "/state", payload={"position_mm": 1500}) == (200, {"position_mm": 1320})
+>>> fixture = json.loads(Path("simulator/vendor/data/desks_state.json").read_text())
+>>> stored = {k: v["desk_data"] for k, v in fixture.items() if isinstance(v, dict)}
+>>> collision = "ce:38:a6:30:af:1d"
+>>> assert len(stored) == 7
+>>> assert [k for k, v in stored.items() if v["state"]["isAntiCollision"]] == [collision]
+>>> assert stored[collision]["state"]["status"] == "Collision"
+>>> status, online = discover("seeded")
+>>> assert status == 200 and set(online) <= stored.keys()
+>>> trace.append(f"seeded stored={sorted(stored)} online={online} collision={collision}")
+>>> for profile in ports:
+...     logs = docker("logs", run + "-" + profile)
+...     assert all(value not in logs for value in (key, wrong, "/api/v2/"))
+...     assert "status=200" in logs
+...     if profile == "clean":
+...         assert "status=401" in logs and "desk=" + first + " status=200 elapsed_ms=" in logs
+>>> _ = Path(".local", run + "-wire.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
+
+~~~
+
+**Graceful shutdown and saved settings** — both shells. Keep the same `run` variable. The two copied JSON files are private run outputs. Check for the expected printed pairs `clean (1, 0.0, 0.0)` and `seeded (60, 0.03, 0.03)`. Docker reports exit code 0 for each container. Once the files are saved, the last command removes only this pair of stopped containers.
+
+~~~sh
+docker stop --timeout 15 "$run-clean" "$run-seeded"
+docker inspect --format '{{.State.ExitCode}}' "$run-clean" "$run-seeded"
+docker cp "$run-clean:/opt/wifi2ble/data/desks_state.json" ".local/$run-clean.json"
+docker cp "$run-seeded:/opt/wifi2ble/data/desks_state.json" ".local/$run-seeded.json"
+python -c "
+import json, os
+from pathlib import Path
+fields = ('simulation_speed', 'collision_chance', 'poweroff_chance')
+for profile, expected in [('clean', (1, 0, 0)), ('seeded', (60, .03, .03))]:
+    path = Path('.local', os.environ['SMARTOFFICE_RUN'] + '-' + profile + '.json')
+    state = json.loads(path.read_text())
+    actual = tuple(state[field] for field in fields)
+    print(profile, actual)
+    assert actual == expected
+"
+docker rm "$run-clean" "$run-seeded"
+~~~
+
+## Recorded software evidence · 2 December 2026
+
+Starting revision `4d897aade1931521c9b3e392a2ffef2f1aa015bb`. Review covers the Stage 0 working tree. Docker Engine 29.7.2 built the image with CPython 3.13.7. The HTTP and persistence checks passed twice with independent data. A fresh container inspection verified empty active data and config directories and fixture SHA-256 `081dba7f44b365b0e19affa0914ab4dc1180182de0e354465a6e1e26b781122b`.
+
+First run, redacted wire transcript (repeated identical polls omitted):
+
+~~~text
+GET /api/v2/<local>/desks -> 200 ["cd:fb:1a:53:fb:e6","ee:62:5b:b8:73:1d"]
+GET /api/v2/<local>/desks/cd:fb:1a:53:fb:e6 -> 200
+{"config":{"name":"DESK 4486","manufacturer":"Desk-O-Matic Co."},"state":{"position_mm":680,"speed_mms":0,"status":"Normal","isPositionLost":false,"isOverloadProtectionUp":false,"isOverloadProtectionDown":false,"isAntiCollision":false},"usage":{"activationsCounter":25,"sitStandCounter":1},"lastErrors":[{"time_s":120,"errorCode":93}]}
+PUT .../cd:fb:1a:53:fb:e6/state {"position_mm":744} -> 200 {"position_mm":744}
+GET .../cd:fb:1a:53:fb:e6/state -> 200   position_mm/speed_mms: 680/0, 712/32, 744/32, 744/0
+Time from PUT to observed 744/0: 2.34 s (repeat: 2.35 s)
+GET .../00:00:00:00:00:00 -> 404 {"error":"Desk not found"}
+GET /api/v2/<wrong>/desks -> 401 {"error":"Unauthorized"}
+POST /api/v2/<local>/desks -> 405 {"error":"Method Not Allowed"}
+PUT .../ee:62:5b:b8:73:1d/state {"position_mm":1500} -> 200 {"position_mm":1320}
+~~~
+
+- Both seeded runs loaded a separate copy of the seven-desk fixture. Discovery reported six online on the first run and seven on the second. The stored collision was `ce:38:a6:30:af:1d`, `1234 mm`, `status="Collision"`, `isAntiCollision=true`. The missing online ID in the first run was `91:17:a4:3b:f4:4d`.
+- All four containers exited 0 after SIGINT. Saved clean settings were `(1, 0.0, 0.0)` and seeded settings were `(60, 0.03, 0.03)`. Captured stdout/stderr contained successful and denied requests, zero occurrences of either test key and zero raw vendor URL paths.
+- Native Windows Python 3.13.7 also served the two default desks on loopback with `--host` omitted. GET on `/lastErrors` returned an array despite the vendor OpenAPI's generic category object schema. A malformed route returned 400, DELETE and PATCH returned 405, and the base handler returned 501 for HEAD. The DEBUG capture contained neither the request key nor a raw vendor path.
+- All seven unmodified vendor files matched the ZIP byte for byte, including the MIT license and fixture. The nine-file vendor inventory contained no nested repository or bundled config. The publishable files passed a scan for the ZIP's demo keys and the generated local key.
+- The installed Raspberry Pi SDK's stock blink example compiled for `pico_w` and produced `blink.uf2` (522,752 bytes) in a temporary build. The laptop also served `/probe.txt` on its own interface at port 8000 and read the expected marker over HTTP. Physical observations are recorded separately below.
+
+## Physical Pico W · pending
+
+Use the actual kit, its revision-specific course pinout, the course blink/buzzer example, and a USB data cable. The supplied materials do not include that pinout or example. Fill in the inventory as measurements are made. Record a component as missing if the kit lacks it and identify the replacement required before Stage 4.
+
+| Item | To record from the physical kit | Status |
+| --- | --- | --- |
+| Pico W and accessory board | Model and revision printed on each board, course pinout filename/revision | Pending |
+| Yellow output | LED type, GPIO(s) or bus/address, channel(s), active polarity, observed yellow | Pending |
+| Red output | GPIO or bus/channel, active polarity, observed red flash | Pending |
+| Buzzer | Part/type (active or passive), GPIO/driver, active level or PWM frequency, audible on/off | Pending |
+| Button | GPIO, pull-up/down, idle and pressed levels, press/release observation | Pending |
+| Toolchain | Host build used Pico SDK 2.3.1, Arm GNU Toolchain 15.2.Rel1 (GCC 15.2.1), CMake 4.3.4, Ninja 1.13.2, picotool 2.3.1 | Build passed; record versions on the flashing machine |
+| Test LAN | LAN label, 2.4 GHz Wi-Fi mode, laptop and Pico IPv4, time, board HTTP status/body and laptop access line | Pending |
+
+### 1. Verify the accessory board
+
+1. With USB disconnected, match the board revision and header orientation to the course pinout. Trace each LED channel, buzzer and button to its GP number and ground. Record GP numbers separately from physical header numbers. For an addressable LED record its data GPIO and color order. For an RGB LED record common anode/cathode. Use the course driver's wiring and drive levels.
+2. Open the **course** blink/buzzer project in its configured Pico SDK environment. Select `pico_w`. Set the example's pin definitions, polarities and buzzer drive to the verified inventory. Build the course example from its root with `cmake -S . -B build-stage0 -DPICO_BOARD=pico_w` followed by `cmake --build build-stage0`, or select its existing Pico extension build preset. Record the SDK, compiler and generated UF2 filename.
+3. Hold BOOTSEL while plugging in the Pico W over USB, release it when the `RPI-RP2` drive appears, and copy the example's UF2 to that drive. After restart, use the example to flash the accessory red output, then display yellow (both red and green for an RGB LED). Record each observed color. Switch the buzzer on and off using the example's active-buzzer output or its passive-buzzer PWM setting. Record whether it starts and stops audibly.
+4. Use the course button example/input diagnostic with the recorded pull configuration. Read idle, hold the button, then release it. Record all three levels and the corresponding serial output or indicator transition. Attach the observations, witness and date. The onboard LED blink build establishes host toolchain readiness only.
+
+### 2. Verify Pico-to-laptop HTTP
+
+1. Connect the laptop to an approved 2.4 GHz test LAN that allows peer traffic. Find its Wi-Fi adapter's IPv4 address with `ipconfig` (Windows), `ip -4 addr` (Linux), or Network settings (macOS). Substitute that numeric address for `LAPTOP_IP` below. Use an isolated directory containing only the marker file.
+2. From the SmartOffice Git root run the following in a terminal and leave the server running. Allow inbound TCP 8000 on the test/private network if the laptop firewall prompts.
+
+~~~sh
+python -c "from pathlib import Path; p=Path('.local/lan-probe'); p.mkdir(parents=True,exist_ok=True); (p/'probe.txt').write_text('smartoffice-stage0-ok\n')"
+python -m http.server 8000 --bind LAPTOP_IP --directory .local/lan-probe
+~~~
+
+3. In the course Pico W HTTP client example, set the Wi-Fi network and password locally, host to the laptop's numeric IPv4, port to `8000` and GET path to `/probe.txt`. Use plain HTTP for this marker. If the kit supplies only a blink example, use a local full copy of Raspberry Pi's `pico-examples` matched to your installed SDK. In `pico_w/wifi/http_client/picow_http_client.c` set `HOST` to the laptop IP and `URL_REQUEST` to `"/probe.txt"`. Set `req1.port = 8000;` before the first synchronous request. Retain its header/body print callbacks and that single request, then proceed to the result check and cleanup. Remove the example's repeat, asynchronous and TLS requests from this diagnostic copy. [Raspberry Pi HTTP client example](https://github.com/raspberrypi/pico-examples/tree/master/pico_w/wifi/http_client)
+4. For the Raspberry Pi example, place `set(WIFI_SSID "your-test-SSID" CACHE STRING "")` and `set(WIFI_PASSWORD "your-test-password" CACHE STRING "")` on separate lines in a private local `wifi.cmake` outside Git. From the full examples root configure with `cmake -S . -B build-lan -DPICO_BOARD=pico_w -DPICO_STDIO_USB=1 -C /absolute/path/to/wifi.cmake`, then run `cmake --build build-lan --target picow_http_client`. Keep the resulting UF2 and CMake cache local. Flash `build-lan/pico_w/wifi/http_client/picow_http_client.uf2` via BOOTSEL. With the course example, build and flash its corresponding client target instead.
+5. Open the board's USB serial console (115200 baud for the course serial monitor), reset the board, and let it join the same LAN. Capture `HTTP/1.0 200 OK` and `smartoffice-stage0-ok` at the board and `GET /probe.txt HTTP/1.x` with status 200 from the board's address at the laptop. If serial enumeration misses boot output, leave the monitor attached and repeat the request. Record the network label, both addresses, time and the two matching observations. If the LAN isolates clients, repeat on an approved non-isolated LAN. Stop the laptop server with Ctrl+C. Leave this gate pending until the board supplies the evidence.

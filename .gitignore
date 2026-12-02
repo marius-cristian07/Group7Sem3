@@ -11,6 +11,19 @@
 *.sln.docstates
 *.env
 
+# SmartOffice development credentials, simulator runs, and Python caches
+/.local/
+.env.*
+!.env.example
+api_keys.json
+*.pem
+__pycache__/
+*.pyc
+build/
+dist/
+*.uf2
+.pytest_cache/
+
 # User-specific files (MonoDevelop/Xamarin Studio)
 *.userprefs
 
