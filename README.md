@@ -2,6 +2,8 @@
 
 ## Stage 4 · Diagnostic event delivery
 
+**Checkpoint status: software verified; physical acceptance pending.** The USB bench observations below cover yellow, button input and audible output. The configured network flash, heartbeat, simultaneous flashing red and sound, short/long responses linked to backend event IDs, and disconnect/reconnect are pending.
+
 Stage 3 checkpoint `4fac541` includes the revised employee desk names and the dashboard without reading history. Its release review reran 27 backend and five frontend tests. The earlier acceptance record is below.
 
 Start the application and seed the accounts using the Stage 3 commands below. From the Git root, provision one binding per desk. These examples use the two clean demo desks and this laptop's current Wi-Fi IPv4 address. A different LAN requires the laptop's address on that network.
@@ -36,6 +38,8 @@ Provisioning generates separate tokens in ignored `.local/physical.json` and `.l
    docker compose exec -T database psql -U smartoffice -d smartoffice -c "select event_id, audience, delivered_at, response, response_at from events order by created_at desc limit 10"
    ~~~
 5. With a fresh warning active, disconnect board power including any auxiliary supply. Check device status after six seconds for offline. Restore power before expiry. Verify the same Pico event ID returns and its original delivery timestamp persists. Let a diagnostic expire and check the outputs clear. Hide the dashboard tab, issue another warning and check the dashboard event has no receipt until a manager renders it visibly. Record the event IDs, observed colors and sound, short/long presses, both connectivity transitions, LAN address, board revision, date and observer.
+
+**Checkpoint review.** Console heartbeat and receipt requests now time out after two seconds so a stalled request can be retried. Five frontend tests and the production build passed. Chrome withheld delivery while hidden and received HTTP 200 after visible rendering.
 
 **Software results.** Alembic reported revision 004 without drift. A populated migration preserved desks, observations, errors, users, sessions and claims. 27 backend tests, five frontend tests, six database-backed integration tests and the Vite build passed. The mock process activated yellow and warning outputs in priority order, came back online with the same warning after its lease expired, preserved the delivery timestamp and recorded cancel, snooze and acknowledge. The diagnostic project's simulator recorded zero PUTs. Chrome's controlled hidden-document check withheld the receipt and visible rendering received HTTP 200. Ten measured updates took 1.003–1.206 seconds. The outage, disappearance, replay and restart regression and the isolated Stage 0 HTTP and fixture checks passed.
 

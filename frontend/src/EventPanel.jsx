@@ -21,7 +21,7 @@ export default function EventPanel({session, desks}) {
     const controller = new AbortController()
     let timer, lastBeat = -Infinity
     const visible = () => document.visibilityState === 'visible'
-    const presence = show => api('events/heartbeat', {method:'POST', token, body:{console_id:id,visible:show}})
+    const presence = show => api('events/heartbeat', {method:'POST', token, signal:AbortSignal.timeout(2000), body:{console_id:id,visible:show}})
     function visibility() {
       lastBeat = -Infinity
       if (manager && !visible()) presence(false).catch(() => {})
@@ -60,7 +60,7 @@ export default function EventPanel({session, desks}) {
             receipts.current.has(event.event_id)) continue
         try {
           await api('events/' + event.event_id + '/delivered', {method:'POST', token,
-            body:{console_id:id, command_id:event.command_id}})
+            signal:AbortSignal.timeout(2000), body:{console_id:id, command_id:event.command_id}})
           receipts.current.add(event.event_id)
         } catch { /* Retry after the next rendered snapshot. */ }
       }
