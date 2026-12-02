@@ -8,6 +8,10 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from src.api.pico import routes as pico_routes
+from src.api.events import routes as event_routes
+from src.repositories.events import EventRepository
+from src.services.devices import Devices
 from src.api.auth import BrowserAuth, routes as auth_routes
 from src.api.users import routes as user_routes
 from src.repositories.accounts import AccountRepository
@@ -71,6 +75,9 @@ def create_app():
 
     accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"])
     auth = BrowserAuth(accounts)
+    devices = Devices(EventRepository(database.sessions))
+    app.include_router(pico_routes(devices))
+    app.include_router(event_routes(devices, auth))
     app.include_router(auth_routes(auth))
     app.include_router(user_routes(accounts, auth))
     app.include_router(routes(monitor, database, accounts, auth))

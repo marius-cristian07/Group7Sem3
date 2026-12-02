@@ -56,6 +56,19 @@ def test_upgrade_preserves_stage1_identity_and_history():
             assert snapshot(conn) == before
             for table in ("users", "desk_claims", "login_sessions"):
                 assert conn.scalar(text(f"SELECT count(*) FROM {table}")) == 0
+        tables += ("users","desk_claims","login_sessions")
+        with isolated.begin() as conn:
+            conn.execute(text("""INSERT INTO users(user_id,email,password_hash,role)
+                VALUES (gen_random_uuid(),'demo@example.test','fixture','employee')"""))
+            conn.execute(text("""INSERT INTO desk_claims(claim_id,user_id,desk_id,claimed_at,interpretation_started_at)
+                SELECT gen_random_uuid(),user_id,'legacy-0',now(),now() FROM users"""))
+            conn.execute(text("""INSERT INTO login_sessions(session_id,user_id,expires_at)
+                SELECT gen_random_uuid(),user_id,now()+interval '1 hour' FROM users"""))
+            before = snapshot(conn)
+        subprocess.run(["alembic","upgrade","004"],check=True,env=env)
+        with isolated.connect() as conn:
+            assert snapshot(conn) == before
+            assert conn.scalar(text("select version_num from alembic_version")) == "004"
     finally:
         isolated.dispose()
         with admin.begin() as conn:

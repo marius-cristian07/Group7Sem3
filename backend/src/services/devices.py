@@ -1,0 +1,108 @@
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from hmac import compare_digest
+from uuid import uuid4
+
+from src.services.accounts import AccountError, Accounts
+
+LEASE = timedelta(seconds=6)
+WARNING = "diagnostic_warning"
+NUDGE = "diagnostic_nudge"
+
+
+def fail(status, code):
+    raise AccountError(status, code, code.replace("_", " ").capitalize())
+
+
+def public(event):
+    return {key:getattr(event, key) for key in ("event_id","desk_id","kind","command_id","reminder_id",
+            "created_at","expires_at")} | {"phase":"pending"}
+
+
+class Devices:
+    def __init__(self, repository, clock=lambda: datetime.now(UTC)):
+        self.repository = repository
+        self.clock = clock
+
+    async def provision(self, device_id, desk, kind, token):
+        if kind not in ("physical","mock") or len(token) < 32 or not device_id.isascii() or not device_id.isalnum():
+            fail(422, "invalid_configuration")
+        digest = sha256(token.encode()).hexdigest()
+        async with self.repository.transaction() as db:
+            await db.provision(dict(device_id=device_id, desk_id=desk, kind=kind, token_hash=digest))
+            row = await db.device(device_id)
+            if not row or (row.desk_id,row.kind,row.token_hash) != (desk,kind,digest):
+                fail(409, "binding_conflict")
+
+    async def authenticate(self, device_id, token):
+        async with self.repository.transaction() as db:
+            row = await db.device(device_id)
+            if not row or not token or not compare_digest(row.token_hash, sha256(token.encode()).hexdigest()):
+                fail(401, "invalid_device_credentials")
+            return row.desk_id
+
+    async def heartbeat(self, device_id):
+        now = self.clock()
+        async with self.repository.transaction() as db:
+            await db.seen(device_id, now)
+        return {"server_time":now}
+
+    async def status(self, device_id):
+        async with self.repository.transaction() as db:
+            device = await db.device(device_id)
+            if not device:
+                fail(404, "unknown_device")
+            return {"kind":device.kind, "desk_id":device.desk_id,"last_seen_at":device.last_seen_at,
+                    "online":bool(device.last_seen_at and device.last_seen_at + LEASE > self.clock())}
+
+    async def issue_diagnostic(self, desk, kind, seconds):
+        if kind not in (WARNING, NUDGE) or not 1 <= seconds <= 3600:
+            fail(422, "invalid_diagnostic")
+        now, group = self.clock(), uuid4()
+        rows = [dict(event_id=uuid4(),group_id=group,desk_id=desk,kind=kind,audience=audience,
+                     created_at=now,expires_at=now+timedelta(seconds=seconds))
+                for audience in (("pico","dashboard") if kind == WARNING else ("pico",))]
+        async with self.repository.transaction() as db:
+            await db.issue(rows)
+        return {r["audience"]:str(r["event_id"]) for r in rows}
+
+    async def snapshot(self, desk=None, actor=None):
+        now = self.clock()
+        async with self.repository.transaction() as db:
+            events = await db.active("pico" if desk else "dashboard", now, desk,
+                                     actor.user_id if actor and actor.role == "employee" else None)
+            events.sort(key=lambda e: e.kind != WARNING)
+            return {"server_time":now, "items":[public(e) | {"ttl_ms":int((e.expires_at-now).total_seconds()*1000)} for e in events]}
+
+    async def presence(self, actor, cid, visible):
+        Accounts.require_manager(actor)
+        async with self.repository.transaction() as db:
+            await db.presence(actor.session_id, cid, self.clock(), visible)
+
+    async def respond(self, eid, action, desk=None, actor=None, cid=None, command=None):
+        async with self.repository.transaction() as db:
+            event = await db.lock_event(eid)
+            if not event:
+                fail(404, "unknown_event")
+            if actor:
+                Accounts.require_manager(actor)
+                seen = await db.console_seen(actor.session_id, cid)
+                if event.audience != "dashboard" or event.command_id != command or not seen or seen + LEASE <= self.clock():
+                    fail(403, "visible_console_required")
+            elif event.audience != "pico" or event.desk_id != desk:
+                fail(403, "wrong_audience")
+            now = self.clock()
+            if now >= event.expires_at:
+                fail(409, "event_expired")
+            if event.response and event.response != action:
+                fail(409, "event_closed")
+            if action == "delivered":
+                if actor:
+                    await db.receipt(eid, actor.session_id, cid, now)
+                event.delivered_at = event.delivered_at or now
+            elif not actor and action in (("cancel",) if event.kind == WARNING else ("acknowledge","snooze")):
+                if event.response is None:
+                    await db.finish_group(event.group_id, action, now)
+            else:
+                fail(409, "invalid_action")
+            return {"event_id":eid,"result":action}

@@ -108,6 +108,22 @@ def run(scratch):
                 return page.locator(f'button[data-desk-id="{key}"]')
 
             tile(ids[0]).wait_for()
+            # Simulate the browser visibility transition deterministically in headless Chrome.
+            page.evaluate("""() => { Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+                                      document.dispatchEvent(new Event('visibilitychange')) }""")
+            issued = json.loads(compose("exec","-T","backend","python","-m","src.device_admin",
+                                       "diagnostic",ids[0],"diagnostic_warning","30"))
+            received = []
+            page.on("response", lambda r: received.append(r.status) if r.url.endswith(
+                issued["dashboard"]+"/delivered") else None)
+            page.wait_for_timeout(2500)
+            assert not received
+            page.evaluate("""() => { delete document.visibilityState;
+                                      document.dispatchEvent(new Event('visibilitychange')) }""")
+            page.get_by_role("alert").filter(has_text="Diagnostic warning").wait_for()
+            page.wait_for_timeout(2500)
+            assert 200 in received
+            print("Hidden document withheld receipt; visible rendered warning received HTTP 200", flush=True)
             page.get_by_role("button", name="Claim desk", exact=True).click()
             page.get_by_text("Claimed by you", exact=False).wait_for()
             page.get_by_label("Sitting limit (minutes)").fill("37")
@@ -232,8 +248,8 @@ def run(scratch):
         assert read(error_path)["items"] == errors
         assert read("/api/users/me/preferences")["sit_limit_min"] == 37
         assert desks()[migrating_claim]["claimed_by_me"]
-        assert compose("exec", "-T", "backend", "alembic", "current") == "003 (head)"
-        print("Restart: revision 003, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
+        assert compose("exec", "-T", "backend", "alembic", "current") == "004 (head)"
+        print("Restart: revision 004, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
     finally:
         compose("down", "--volumes")
         assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == fixture_hash

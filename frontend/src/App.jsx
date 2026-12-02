@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import EventPanel from './EventPanel'
 import AccountPanel, { Login, Ownership } from './AccountPanel'
 import { api, fetchDesks, fetchErrors } from './api'
 import FloorPlan, { deskName, Timestamp } from './FloorPlan'
@@ -85,6 +86,7 @@ export function Dashboard({ session, onLogout }) {
         <div className="page-title"><h1>Office floor plan</h1>
           <span role="status" className={'signal ' + (degraded ? 'warning' : online ? 'online' : '')}>{status}</span>
         </div>
+        <EventPanel session={session} desks={desks} />
         {degraded && <p className="notice">{floor.data?.diagnostic || 'Showing the last available desk data.'}</p>}
         {desks.length > 0 && <FloorPlan desks={desks} selected={desk.desk_id} onSelect={setSelected} />}
         {desk && <DeskDetail desk={desk} manager={manager} errors={errors}><Ownership key={desk.desk_id} desk={desk} session={session} refresh={refresh} /></DeskDetail>}

@@ -86,6 +86,46 @@ class LoginSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
+class PicoDevice(Base):
+    __tablename__ = "pico_devices"
+    device_id: Mapped[str] = mapped_column(primary_key=True)
+    desk_id: Mapped[str] = mapped_column(ForeignKey("desks.desk_id"), unique=True)
+    token_hash: Mapped[str] = mapped_column(unique=True)
+    kind: Mapped[str]
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Event(Base):
+    __tablename__ = "events"
+    event_id: Mapped[UUID] = mapped_column(primary_key=True)
+    desk_id: Mapped[str] = mapped_column(ForeignKey("desks.desk_id"))
+    group_id: Mapped[UUID]
+    kind: Mapped[str]
+    audience: Mapped[str]
+    command_id: Mapped[UUID | None]
+    reminder_id: Mapped[UUID | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    response: Mapped[str | None]
+    response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ConsolePresence(Base):
+    __tablename__ = "console_presence"
+    session_id: Mapped[UUID] = mapped_column(ForeignKey("login_sessions.session_id", ondelete="CASCADE"), primary_key=True)
+    console_id: Mapped[UUID] = mapped_column(primary_key=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ConsoleReceipt(Base):
+    __tablename__ = "console_receipts"
+    event_id: Mapped[UUID] = mapped_column(ForeignKey("events.event_id"), primary_key=True)
+    session_id: Mapped[UUID] = mapped_column(primary_key=True)
+    console_id: Mapped[UUID] = mapped_column(primary_key=True)
+    delivered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class DeskClaim(Base):
     __tablename__ = "desk_claims"
     __table_args__ = (

@@ -1,5 +1,46 @@
 # SmartOffice · Group 7
 
+## Stage 4 · Diagnostic event delivery
+
+Stage 3 checkpoint `4fac541` includes the revised employee desk names and the dashboard without reading history. Its release review reran 27 backend and five frontend tests. The earlier acceptance record is below.
+
+Start the application and seed the accounts using the Stage 3 commands below. From the Git root, provision one binding per desk. These examples use the two clean demo desks and this laptop's current Wi-Fi IPv4 address. A different LAN requires the laptop's address on that network.
+
+~~~powershell
+python tools/provision_device.py physical picobricks cd:fb:1a:53:fb:e6 http://192.168.1.221:8000
+python tools/provision_device.py mock mockunit ee:62:5b:b8:73:1d http://backend:8000
+docker compose --profile mock up -d mock-pico
+~~~
+
+Provisioning generates separate tokens in ignored `.local/physical.json` and `.local/mock.json`. PostgreSQL stores token hashes. Repeating the same binding is safe. A conflicting desk, device or kind is refused. The mock reads its configuration through a read-only mount. To operate it interactively, run `docker compose attach mock-pico`, type `short` or `long` followed by Enter and detach with Ctrl-P then Ctrl-Q.
+
+**PicoBricks wiring confirmed by the team.** The Pico W drives the active-high red LED on GP7. GP10 uses an internal pull-down with a high pressed level. The buzzer on GP20 uses 1 kHz PWM and zero duty for silence. The single GP6 WS2812 uses RP2040 PIO and RGB (255, 255, 0) for yellow. The supplied OLED is I2C0 on GP4/GP5 at 0x3C. The board revision marking has yet to be recorded.
+
+**USB hardware check.** With the powered board and SWD Debug Probe connected, run `powershell -ExecutionPolicy Bypass -File embedded/bench.ps1`. This loads a separate program into RAM. Look for yellow on the board. A short press starts a five-second red flashing and audible warning. Another press silences it early. From idle tap once to restore yellow. Hold for at least one second and release to clear yellow. A power cycle restores the installed flash image. The probe's own status LED is separate from the GP7 output.
+
+**Run the network firmware.** The Pico W joins a private 2.4 GHz WPA2 network that can reach the laptop. Enter `wifi_ssid` and `wifi_password` locally in `.local/physical.json`. USB can load and debug the program. This application's HTTP transport uses Wi-Fi. Test a laptop or phone on that LAN against `http://192.168.1.221:8000/api/health/ready`. The Pico needs access to TCP 8000 on the private network. Keep the generated header, build and UF2 local because the network build embeds the device credentials.
+
+1. With the installed Windows Pico toolchain, run `powershell -ExecutionPolicy Bypass -File embedded/build.ps1`. The helper selects Pico SDK 2.3.1, pico_w and the installed Arm GNU 15.2.Rel1 toolchain. The UF2 is `.local/firmware/smartoffice.uf2`. A compile check with empty Wi-Fi fields can use `-CompileCheck`. Rebuild with the populated configuration before flashing for network tests.
+2. To install through BOOTSEL, unplug the Pico W's USB, hold BOOTSEL as you plug it into the laptop, then release when RPI-RP2 appears. Copy the configured UF2 to that drive. Alternatively use the connected SWD probe and the following PowerShell commands to install and verify the configured ELF in flash.
+
+   ~~~powershell
+   $ocd = Join-Path $env:USERPROFILE '.pico-sdk/openocd/0.12.0+dev'
+   & "$ocd/openocd.exe" -s "$ocd/scripts" -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c "adapter speed 1000" -c "program .local/firmware/smartoffice.elf verify reset exit"
+   ~~~
+3. Run `docker compose exec -T backend python -m src.device_admin status picobricks`. A fresh UTC heartbeat and `online: true` establish that this board reached the backend. Sign in as a manager and keep the dashboard tab visible.
+4. Send a two-minute reminder, then a warning to the same desk. Each command prints its event IDs. Look for yellow first, then flashing red with sound and a dashboard warning. Short-press the board during red to cancel. The still-active reminder should return. Hold the button at least one second and release to snooze it. Send another nudge and short-press to acknowledge.
+
+   ~~~powershell
+   docker compose exec -T backend python -m src.device_admin diagnostic cd:fb:1a:53:fb:e6 diagnostic_nudge 120
+   docker compose exec -T backend python -m src.device_admin diagnostic cd:fb:1a:53:fb:e6 diagnostic_warning 120
+   docker compose exec -T database psql -U smartoffice -d smartoffice -c "select event_id, audience, delivered_at, response, response_at from events order by created_at desc limit 10"
+   ~~~
+5. With a fresh warning active, disconnect board power including any auxiliary supply. Check device status after six seconds for offline. Restore power before expiry. Verify the same Pico event ID returns and its original delivery timestamp persists. Let a diagnostic expire and check the outputs clear. Hide the dashboard tab, issue another warning and check the dashboard event has no receipt until a manager renders it visibly. Record the event IDs, observed colors and sound, short/long presses, both connectivity transitions, LAN address, board revision, date and observer.
+
+**Software results.** Alembic reported revision 004 without drift. A populated migration preserved desks, observations, errors, users, sessions and claims. 27 backend tests, five frontend tests, six database-backed integration tests and the Vite build passed. The mock process activated yellow and warning outputs in priority order, came back online with the same warning after its lease expired, preserved the delivery timestamp and recorded cancel, snooze and acknowledge. The diagnostic project's simulator recorded zero PUTs. Chrome's controlled hidden-document check withheld the receipt and visible rendering received HTTP 200. Ten measured updates took 1.003–1.206 seconds. The outage, disappearance, replay and restart regression and the isolated Stage 0 HTTP and fixture checks passed.
+
+**Physical evidence.** The network firmware compiled into a 780,288-byte UF2 in the compile check. OpenOCD detected both cores via the Debug Probe and loaded 8,992 bytes of test code into RAM. The running board reported seven completed GP10 presses at the first counter check. The team observed the yellow light on a tap, then yellow going out and an audible buzzer on the next tap. The network firmware flash, physical HTTP delivery and physical offline/reconnect gate require separate verification. Hosted CI and team review are pending.
+
 ## Stage 3 · Identity and ownership
 
 ### Run the current version

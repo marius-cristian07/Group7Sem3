@@ -82,5 +82,14 @@ services:
       timeout: 3s
       retries: 10
 
+  mock-pico:
+    profiles: [mock]
+    image: python:3.13.7-slim@sha256:5f55cdf0c5d9dc1a415637a5ccc4a9e18663ad203673173b8cda8f8dcacef689
+    stdin_open: true
+    volumes:
+      - ./tools/mock-pico/main.py:/mock.py:ro
+      - ./.local/mock.json:/binding.json:ro
+    command: [python, -u, /mock.py, /binding.json]
+
 volumes:
   postgres_data:
