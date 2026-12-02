@@ -4,6 +4,7 @@ from sqlalchemy import delete, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from src.repositories.schedules import Operator, serialize
 from src.repositories.desks import StorageError
 from src.repositories.reminders import ReminderQueries
 from src.repositories.models import Desk, DeskClaim, LoginSession, User
@@ -45,6 +46,8 @@ class AccountQueries:
         return await self._one(select(User.user_id, User.role, User.password_hash).where(User.email == email))
 
     async def start_session(self, sid, uid, now, expires):
+        await serialize(self.session)
+        await self.session.execute(pg_insert(Operator).values(id=1, session_id=sid).on_conflict_do_update(index_elements=['id'],set_={'session_id':sid}))
         await self.session.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
         await self.session.execute(insert(LoginSession).values(session_id=sid, user_id=uid, expires_at=expires))
 
@@ -53,6 +56,8 @@ class AccountQueries:
             LoginSession.session_id == sid, User.user_id == uid, LoginSession.expires_at > now))
 
     async def end_session(self, sid):
+        await serialize(self.session)
+        await self.session.execute(update(Operator).where(Operator.session_id == sid).values(session_id=None))
         await self.session.execute(delete(LoginSession).where(LoginSession.session_id == sid))
 
     async def preferences(self, uid, lock=False):

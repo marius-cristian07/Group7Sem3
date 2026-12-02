@@ -104,6 +104,25 @@ def test_upgrade_preserves_stage1_identity_and_history():
             assert after == before
             assert conn.scalar(text("select version_num from alembic_version")) == "006"
             assert conn.scalar(text("select count(*) from desk_commands")) == 0
+        with isolated.begin() as conn:
+            conn.execute(text("""INSERT INTO desk_commands(command_id,actor_id,client_request_id,fingerprint,
+                desk_id,source,target_mm,generation,state,reason,created_at,updated_at)
+                SELECT gen_random_uuid(),user_id,gen_random_uuid(),'fixture','legacy-0','manager',744,1,
+                'completed','observed_at_target',now(),now() FROM users"""))
+            conn.execute(text("""INSERT INTO command_history(command_id,state,reason,at)
+                SELECT command_id,state,reason,updated_at FROM desk_commands"""))
+            tables += ("desk_commands","command_history")
+            stage6 = snapshot(conn)
+        subprocess.run(["alembic","upgrade","007"],check=True,env=env)
+        with isolated.connect() as conn:
+            for table,rows,expected in zip(tables,snapshot(conn),stage6):
+                for row in rows:
+                    if table in ("events","desk_commands"):
+                        assert row.pop("operation_id") is None
+                    if table=="desk_commands":
+                        assert row.pop("operator_session") is None
+                assert rows==expected
+            assert conn.scalar(text("select count(*) from cleaning_runs"))==0
     finally:
         isolated.dispose()
         with admin.begin() as conn:

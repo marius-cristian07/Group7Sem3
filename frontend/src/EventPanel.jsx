@@ -53,23 +53,23 @@ export default function EventPanel({session, desks}) {
             receipts.current.has(event.event_id)) continue
         try {
           await api('events/' + event.event_id + '/delivered', {method:'POST', token,
-            signal:AbortSignal.timeout(2000), body:{console_id:id, command_id:event.command_id}})
+            signal:AbortSignal.timeout(2000), body:{console_id:id, command_id:event.command_id, operation_id:event.operation_id}})
           receipts.current.add(event.event_id)
         } catch { /* Retry after the next rendered snapshot. */ }
       }
     }) })
     return () => cancelAnimationFrame(frame)
   }, [events, manager, token, id])
-  async function cancel(id) {
+  async function cancel(event) {
     try {
-      await api('commands/' + id + '/cancel', {method:'POST', token})
+      await api((event.operation_id ? 'operations/' + event.operation_id : 'commands/' + event.command_id) + '/cancel', {method:'POST', token})
       setError('')
     } catch (e) { setError(e.message) }
   }
   return <>{events.filter(e => e.deadline > now).map(e => <div role="alert" key={e.event_id} className="notice">
-    {e.command_id ? 'Movement warning' : 'Diagnostic warning'} · {desks.find(d => d.desk_id === e.desk_id && d.name !== d.desk_id)?.name || 'Office desk'}
-    {e.command_id && <> · Target {e.target_mm} mm · {e.cancelAt === null ? 'Waiting for warning delivery' :
+    {e.operation_id ? 'Group movement warning' : e.command_id ? 'Movement warning' : 'Diagnostic warning'} · {e.operation_id ? e.desks.map(d => d.name).join(', ') : desks.find(d => d.desk_id === e.desk_id && d.name !== d.desk_id)?.name || 'Office desk'}
+    {(e.command_id || e.operation_id) && <> · Target {e.target_mm} mm · {e.cancelAt === null ? 'Waiting for warning delivery' :
       'Dispatch eligible in ' + Math.max(0, Math.ceil((e.cancelAt - now) / 1000)) + ' s'}
-      {' '}<button onClick={() => cancel(e.command_id)}>Cancel this movement</button></>}
+      {' '}<button onClick={() => cancel(e)}>{e.operation_id ? "Cancel group movement" : "Cancel this movement"}</button></>}
   </div>)}{error && <p role="alert">{error}</p>}</>
 }

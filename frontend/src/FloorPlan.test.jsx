@@ -48,7 +48,8 @@ it('cancels the old detail request and ignores its late response after selection
     oldSignal = signal
     return new Promise(resolve => { finishOld = resolve })
   })
-  vi.spyOn(api, 'api').mockResolvedValue({sit_mm:720, stand_mm:1150, sit_limit_min:45})
+  vi.spyOn(api, 'api').mockImplementation(async path => path === 'users/me/preferences'
+    ? {sit_mm:720, stand_mm:1150, sit_limit_min:45} : {items:[]})
   await act(async () => root.render(<Dashboard session={{role:'manager'}} />))
   await act(async () => host.querySelector('[data-desk-id="b"]').click())
   expect(oldSignal.aborted).toBe(true)

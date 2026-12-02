@@ -99,6 +99,7 @@ class PicoDevice(Base):
 
 
 class Event(Base):
+    operation_id: Mapped[UUID | None] = mapped_column(ForeignKey("warning_operations.id"))
     __tablename__ = "events"
     __table_args__ = (Index("ix_events_audience_expiry", "audience", "expires_at"),)
     event_id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -176,6 +177,8 @@ class Reminder(Base):
     response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 class DeskCommand(Base):
+    operation_id: Mapped[UUID | None] = mapped_column(ForeignKey("warning_operations.id"))
+    operator_session: Mapped[UUID | None]
     __tablename__ = "desk_commands"
     __table_args__ = (
         UniqueConstraint("actor_id", "client_request_id", name="uq_command_request"),

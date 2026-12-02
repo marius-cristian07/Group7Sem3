@@ -18,6 +18,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from src.config import database_url
 from src.integrations.wifi2ble_client import Wifi2BleClient
+from src.repositories.schedules import Operator
 from src.repositories.commands import CommandRepository
 from src.repositories.desks import DeskRepository
 from src.repositories.events import EventRepository
@@ -60,6 +61,7 @@ class Gate:
                 s.add(User(user_id=a.user_id,email=a.role+"@test.local",password_hash="fixture",role=a.role))
                 await s.flush()
                 s.add(LoginSession(session_id=a.session_id,user_id=a.user_id,expires_at=self.clock()+timedelta(days=1)))
+            s.add(Operator(id=1, session_id=self.manager.session_id))
         await self.monitor.poll_once()
         await self.devices.provision(self.device,self.key,"mock","fixture"*8)
         await self.fresh()
@@ -72,6 +74,10 @@ class Gate:
             await self.devices.heartbeat(self.device)
         if console:
             await self.devices.presence(self.manager,self.console,True)
+
+    async def activate(self, actor):
+        async with self.sessions.begin() as s:
+            (await s.get(Operator, 1)).session_id = actor.session_id
 
     async def create(self, target=752, actor=None, rid=None):
         return await self.control.create(actor or self.manager,self.key,target,rid or uuid4())
@@ -126,25 +132,29 @@ def anyio_backend():
 @pytest.mark.anyio
 async def test_roles_idempotency_and_receipt_deadline():
     async with gate() as g:
+        await g.activate(g.employee)
         with pytest.raises(AccountError, match="Claim required"):
             await g.create(actor=g.employee)
+        await g.activate(g.manager)
         with pytest.raises(AccountError, match="Target out of range"):
             await g.create(1321)
         assert (await g.create(720))["state"] == "no_op"
         async with g.sessions.begin() as s:
             s.add(DeskClaim(claim_id=uuid4(),user_id=g.employee.user_id,desk_id=g.key,
                             claimed_at=g.clock(),interpretation_started_at=g.clock()))
+        await g.activate(g.employee)
         rid = uuid4()
         a,b = await asyncio.gather(g.create(actor=g.employee,rid=rid),g.create(actor=g.employee,rid=rid))
         assert a == b and a["source"] == "personal"
         with pytest.raises(AccountError,match="Request id conflict"):
             await g.create(900,actor=g.employee,rid=rid)
         with pytest.raises(AccountError,match="Desk has active command"):
-            await g.create()
+            await g.create(actor=g.employee)
         async with g.sessions.begin() as s:
             (await s.scalar(select(DeskClaim))).released_at=g.clock()
         await g.control.poll_once()
         assert (await g.read(a))["reason"] == "claim_changed"
+        await g.activate(g.manager)
         results = await asyncio.gather(g.create(),g.create(),return_exceptions=True)
         assert sum(isinstance(c,AccountError) and c.status==409 for c in results) == 1
         c = next(c for c in results if isinstance(c,dict))
@@ -356,6 +366,7 @@ async def test_shared_board_routes_only_the_selected_command():
         async with g.sessions.begin() as s:
             s.add(DeskClaim(claim_id=uuid4(), user_id=g.employee.user_id, desk_id=g.key,
                             claimed_at=g.clock(), interpretation_started_at=g.clock()))
+        await g.activate(g.employee)
         c = await g.create(actor=g.employee)
         assert c["state"] == "warning"
         # Restore fresh telemetry on the board's provisioning desk as well.
@@ -363,7 +374,7 @@ async def test_shared_board_routes_only_the_selected_command():
             from src.repositories.models import Desk
             row = await s.get(Desk, home)
             row.available, row.continuity = True, "fresh"
-        with pytest.raises(AccountError, match="Warning device busy"):
+        with pytest.raises(AccountError, match="Active user changed"):
             await g.control.create(g.manager, home, 752, uuid4())
         assert not (await g.devices.snapshot(desk=g.key, device_id=g.device))["items"]
         events = (await g.devices.snapshot(desk=home, device_id="shared"))["items"]

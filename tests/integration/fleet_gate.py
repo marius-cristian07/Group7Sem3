@@ -197,6 +197,18 @@ def run(scratch):
             page.wait_for_timeout(2500)
             assert 200 in received
             print("Hidden document withheld receipt; visible rendered warning received HTTP 200", flush=True)
+            panel = page.get_by_role("article", name="Manager group controls")
+            panel.get_by_label("Cleaning scope").select_option(label="Office")
+            panel.get_by_label("Enabled").uncheck()
+            panel.get_by_role("button", name="Save schedule").click()
+            panel.get_by_role("button", name="Run now").click()
+            panel.get_by_text("Operation results").wait_for()
+            assert panel.get_by_text("raise · blocked", exact=False).count() == 2
+            with page.expect_response(lambda r: r.url.endswith("/group-moves") and r.status == 202):
+                panel.get_by_role("button", name="Request group movement").click()
+            panel.get_by_text("Move · blocked", exact=False).first.wait_for()
+            assert panel.get_by_text("Move · blocked", exact=False).count() == 2
+            print("Manager browser saved a zone schedule, used Run now and requested an all-desk group. Both desks reported the missing device.", flush=True)
             movement_gate(page,browser,scratch,prefix,env,api,frontend,ids[0])
             page.get_by_role("button", name="Claim desk", exact=True).click()
             page.get_by_text("Claimed by you", exact=False).wait_for()
@@ -322,8 +334,8 @@ def run(scratch):
         assert read(error_path)["items"] == errors
         assert read("/api/users/me/preferences")["sit_limit_min"] == 37
         assert desks()[migrating_claim]["claimed_by_me"]
-        assert compose("exec", "-T", "backend", "alembic", "current") == "006 (head)"
-        print("Restart: revision 006, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
+        assert compose("exec", "-T", "backend", "alembic", "current") == "007 (head)"
+        print("Restart: revision 007, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
     finally:
         compose("down", "--volumes")
         assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == fixture_hash

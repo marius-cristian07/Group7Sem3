@@ -55,3 +55,14 @@ dt { color: #50665a; font-size: .9rem; }
 .history ul { padding: 0; list-style: none; font-size: .9rem; }
 .history li { margin-bottom: .65rem; }
 @media (max-width: 650px) { .history { grid-template-columns: 1fr; gap: .25rem; } }
+
+.cleaning { padding: clamp(1.2rem, 4vw, 2rem); }
+.cleaning form { display: flex; flex-wrap: wrap; align-items: end; gap: .8rem 1rem; margin: 1rem 0 1.5rem; }
+.cleaning label { display: inline-grid; gap: .35rem; }
+.cleaning fieldset { display: flex; flex-wrap: wrap; gap: .7rem; border: 1px solid #c9d4c9; border-radius: .4rem; }
+.cleaning fieldset label, .cleaning label:has(input[type=checkbox]) { display: inline-flex; align-items: center; }
+.cleaning input:not([type=checkbox]), .cleaning select, .cleaning button { font: inherit; max-width: 100%; padding: .4rem .6rem; }
+.cleaning > label { margin-top: .8rem; }
+.cleaning input[type=number] { width: 7rem; }
+.cleaning form p { width: 100%; color: #50665a; }
+.cleaning section li { margin: .6rem 0; }

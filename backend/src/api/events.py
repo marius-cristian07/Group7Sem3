@@ -11,7 +11,8 @@ class Presence(BaseModel):
 
 class Receipt(BaseModel):
     console_id: UUID
-    command_id: UUID | None
+    operation_id: UUID | None = None
+    command_id: UUID | None = None
 
 
 def routes(devices, auth):
@@ -27,6 +28,6 @@ def routes(devices, auth):
 
     @router.post("/{eid}/delivered")
     async def delivered(eid: UUID, data: Receipt, actor=Depends(auth.write)):
-        return await devices.respond(eid, "delivered", actor=actor, cid=data.console_id, command=data.command_id)
+        return await devices.respond(eid, "delivered", actor=actor, cid=data.console_id, command=data.command_id, operation=data.operation_id)
 
     return router

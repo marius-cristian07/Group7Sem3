@@ -1,0 +1,103 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class All(Body):
+    all: Literal[True]
+
+
+class Zone(Body):
+    zone: str = Field(min_length=1,max_length=100)
+
+
+Height = Annotated[StrictInt, Field(ge=680,le=1320)]
+Wall = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
+
+
+class Window(Body):
+    scope: All | Zone
+    timezone: Literal["Europe/Copenhagen"]
+    weekdays: list[Annotated[StrictInt, Field(ge=1,le=7)]] = Field(min_length=1,max_length=7)
+    start_local: Wall
+    end_local: Wall
+    raise_mm: Height = 1150
+    return_mm: Height = 720
+    active: bool = True
+
+    @model_validator(mode="after")
+    def valid(self):
+        if self.start_local == self.end_local or self.raise_mm <= self.return_mm:
+            raise ValueError("Choose different times and a lower return height")
+        if len(set(self.weekdays)) != len(self.weekdays):
+            raise ValueError("Duplicate weekday")
+        return self
+
+
+class Manual(Body):
+    schedule_id: UUID
+    client_request_id: UUID
+
+
+class Group(Body):
+    scope: All | Zone
+    target_mm: Height
+    client_request_id: UUID
+
+
+def routes(service,auth):
+    router = APIRouter(prefix="/api")
+
+    @router.get("/schedules")
+    async def schedules(actor=Depends(auth.current)):
+        return await service.schedules(actor)
+
+    @router.post("/schedules/preview")
+    async def preview(body: Window,actor=Depends(auth.write)):
+        from src.services.accounts import Accounts
+        Accounts.require_manager(actor)
+        return service.preview(body.model_dump())
+
+    @router.post("/schedules",status_code=201)
+    async def save(body: Window,actor=Depends(auth.write)):
+        return await service.save(actor,body.model_dump())
+
+    @router.put("/schedules/{key}")
+    async def update(key: UUID,body: Window,actor=Depends(auth.write)):
+        return await service.save(actor,body.model_dump(),key)
+
+    @router.delete("/schedules/{key}",status_code=204)
+    async def disable(key: UUID,actor=Depends(auth.write)):
+        await service.save(actor,None,key)
+
+    @router.post("/group-moves",status_code=202)
+    async def move(body: Group,actor=Depends(auth.write)):
+        return await service.start(actor,body.client_request_id,group={"scope":body.scope.model_dump(),"raise_mm":body.target_mm})
+
+    @router.post("/cleaning-runs",status_code=202)
+    async def start(body: Manual,actor=Depends(auth.write)):
+        return await service.start(actor,body.client_request_id,schedule_id=body.schedule_id)
+
+    @router.get("/cleaning-runs")
+    async def runs(actor=Depends(auth.current)):
+        return await service.runs(actor)
+
+    @router.get("/cleaning-runs/{key}")
+    async def detail(key:UUID,actor=Depends(auth.current)):
+        return await service.runs(actor,key)
+
+    @router.post("/cleaning-runs/{key}/return")
+    async def resume(key:UUID,actor=Depends(auth.write)):
+        return await service.decide_return(actor,key)
+
+    @router.post("/operations/{key}/cancel")
+    async def cancel(key:UUID,actor=Depends(auth.write)):
+        return await service.cancel(actor,key)
+
+    return router

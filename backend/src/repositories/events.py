@@ -6,10 +6,11 @@ from sqlalchemy import and_, or_, case, func, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
+from src.repositories.schedules import Operation, serialize
 from src.repositories.commands import CommandQueries
 from src.repositories.device_routing import movement_device
 from src.repositories.desks import StorageError
-from src.repositories.models import ConsolePresence, ConsoleReceipt, DeskClaim, DeskCommand, Event, PicoDevice, Reminder
+from src.repositories.models import ConsolePresence, ConsoleReceipt, Desk, DeskClaim, DeskCommand, Event, PicoDevice, Reminder
 
 
 class EventRepository:
@@ -29,6 +30,10 @@ class EventQueries:
     def __init__(self, session):
         self.session = session
         self.commands = CommandQueries(session)
+        self.scheduling = self.commands.scheduling
+
+    async def lock_delivery(self):
+        await serialize(self.session)
 
     async def device(self, device_id):
         return await self.session.get(PicoDevice, device_id)
@@ -42,6 +47,20 @@ class EventQueries:
         rows = await self.session.execute(select(DeskCommand.command_id, DeskCommand.target_mm,
             DeskCommand.state, DeskCommand.cancel_until).where(DeskCommand.command_id.in_(ids)))
         return {r.command_id: {"target_mm":r.target_mm, "phase":r.state, "cancel_until":r.cancel_until} for r in rows}
+
+    async def operation_info(self, ids):
+        if not ids:
+            return {}
+        rows = await self.session.execute(select(DeskCommand.operation_id, DeskCommand.command_id, DeskCommand.desk_id, Desk.name,
+            DeskCommand.target_mm, DeskCommand.cancel_until).join(Desk, Desk.desk_id == DeskCommand.desk_id)
+            .where(DeskCommand.operation_id.in_(ids), DeskCommand.pico_event_id.is_not(None)).order_by(DeskCommand.desk_id))
+        info = {}
+        for op, command_id, key, name, target, deadline in rows:
+            item = info.setdefault(op, dict(target_mm=target, desks=[], cancel_until=None, phase="pending"))
+            item["desks"].append(dict(command_id=command_id, desk_id=key, name=name))
+            if deadline:
+                item.update(cancel_until=deadline, phase="countdown")
+        return info
 
     async def seen(self, device_id, now):
         await self.session.execute(update(PicoDevice).where(PicoDevice.device_id == device_id).values(last_seen_at=now,
@@ -58,9 +77,13 @@ class EventQueries:
             if device_id is not None:
                 destination = movement_device(Event.desk_id).with_only_columns(PicoDevice.device_id).correlate(Event)
                 local_event = destination.scalar_subquery() == device_id
-            stmt = stmt.outerjoin(DeskCommand, DeskCommand.command_id == Event.command_id).where(or_(
-                and_(Event.command_id.is_(None), local_event), DeskCommand.device_id == device_id))
+            stmt = stmt.outerjoin(DeskCommand, DeskCommand.command_id == Event.command_id).outerjoin(
+                Operation, Operation.id == Event.operation_id).where(or_(
+                and_(Event.command_id.is_(None), Event.operation_id.is_(None), local_event),
+                and_(Event.command_id.is_not(None), DeskCommand.device_id == device_id),
+                and_(Event.operation_id.is_not(None), Operation.device_id == device_id)))
         if owner is not None:
+            stmt = stmt.where(Event.operation_id.is_(None))
             stmt = stmt.join(DeskClaim, DeskClaim.desk_id == Event.desk_id).where(
                 DeskClaim.user_id == owner, DeskClaim.released_at.is_(None))
         return list(await self.session.scalars(stmt.order_by(Event.created_at, Event.event_id)))

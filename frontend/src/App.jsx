@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import CleaningPanel from './CleaningPanel'
 import MovementPanel from './MovementPanel'
 import EventPanel from './EventPanel'
 import AccountPanel, { Login, Ownership } from './AccountPanel'
@@ -112,6 +113,7 @@ export function Dashboard({ session, onLogout }) {
             command={command} refresh={refresh} />}</DeskDetail>}
         {!floor.data && !floor.failed && <p>Loading desk readings…</p>}
         {floor.data && !desks.length && <p>No desks discovered yet.</p>}
+        {manager && <CleaningPanel desks={desks} token={session.csrf_token} />}
         <AccountPanel session={session} refresh={refresh} onLogout={onLogout} />
       </main>
     </>

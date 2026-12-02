@@ -9,6 +9,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.api.pico import routes as pico_routes
+from src.api.schedules import routes as schedule_routes
+from src.services.scheduling import Scheduling
 from src.api.events import routes as event_routes
 from src.api.commands import routes as command_routes
 from src.repositories.commands import CommandRepository
@@ -39,14 +41,20 @@ def create_app():
 
     control = DeskControl(CommandRepository(database.sessions), source)
 
+    scheduling = Scheduling(control)
+
     @asynccontextmanager
     async def lifespan(app):
         async with client:
             poller = asyncio.create_task(monitor.run())
+            scheduler = asyncio.create_task(scheduling.run())
             dispatch = asyncio.create_task(control.run())
             try:
                 yield
             finally:
+                scheduler.cancel()
+                with suppress(asyncio.CancelledError):
+                    await scheduler
                 dispatch.cancel()
                 with suppress(asyncio.CancelledError):
                     await dispatch
@@ -85,6 +93,7 @@ def create_app():
     accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"])
     auth = BrowserAuth(accounts)
     devices = Devices(EventRepository(database.sessions))
+    app.include_router(schedule_routes(scheduling, auth))
     app.include_router(command_routes(control, auth))
     app.include_router(pico_routes(devices))
     app.include_router(event_routes(devices, auth))

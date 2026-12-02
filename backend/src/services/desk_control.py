@@ -77,46 +77,56 @@ class DeskControl:
         self.clock = clock
 
     async def create(self, actor, key, target, request_id):
-        fingerprint = sha256(f"{key}/{target}".encode()).hexdigest()
         async with self.repository.transaction() as db:
-            role = await db.actor_lock(actor.user_id)
-            cmd = await db.replay(actor.user_id, request_id)
-            if cmd:
-                if cmd.fingerprint != fingerprint:
-                    deny(409, "request_id_conflict")
-                return public(cmd)
-            desk = await db.desk(key)
-            if not desk:
-                deny(404, "unknown_desk")
-            claim = await db.claim(key)
-            if role != "manager" and (not claim or claim.user_id != actor.user_id):
-                deny(403, "claim_required")
-            if type(target) is not int or not desk["min_mm"] <= target <= desk["max_mm"]:
-                deny(422, "target_out_of_range")
-            if await db.active_ids(key):
-                deny(409, "desk_has_active_command")
-            device = await db.device(key)
-            now = self.clock()
-            status = posture(desk, now)
-            state, reason = "warning", None
-            if status not in STATIONARY:
-                state, reason = "blocked", status
-            elif target == desk["height_mm"]:
-                state, reason = "no_op", "already_at_target"
-            elif not device or not recent(device.last_seen_at, now, LEASE):
-                state, reason = "blocked", "device_offline_or_unmapped"
-            elif await db.device_busy(device.device_id):
-                deny(409, "warning_device_busy")
-            cmd = await db.add(dict(command_id=uuid4(), actor_id=actor.user_id, client_request_id=request_id,
-                fingerprint=fingerprint, desk_id=key, device_id=device.device_id if device else None,
-                claim_id=claim.claim_id if role != "manager" else None, source="manager" if role == "manager" else "personal",
-                generation=desk["generation"], state=state, reason=reason, created_at=now, updated_at=now,
-                target_mm=target))
-            if state == "warning":
-                cmd.warned_at, cmd.pico_event_id, cmd.dashboard_event_id = now, uuid4(), uuid4()
-                db.warn(cmd, now + RECEIPT_LIMIT + COUNTDOWN + FRESH_FOR)
-            db.record(cmd, {"observed_mm":desk["height_mm"], "observed_at":desk["last_seen_at"]})
+            return await self.create_locked(db, actor, key, target, request_id)
+
+    async def create_locked(self, db, actor, key, target, request_id, operation=None, events=None):
+        fingerprint = sha256(f"{key}/{target}".encode()).hexdigest()
+        role = await db.actor_lock(actor.user_id)
+        cmd = await db.replay(actor.user_id, request_id)
+        if cmd:
+            if cmd.fingerprint != fingerprint:
+                deny(409, "request_id_conflict")
             return public(cmd)
+        if not await db.operator_valid(actor.session_id, self.clock()):
+            deny(409, 'active_user_changed')
+        desk = await db.desk(key)
+        if not desk:
+            deny(404, "unknown_desk")
+        claim = await db.claim(key)
+        if operation and role != "manager":
+            deny(403, "manager_required")
+        if role != "manager" and (not claim or claim.user_id != actor.user_id):
+            deny(403, "claim_required")
+        if type(target) is not int or not desk["min_mm"] <= target <= desk["max_mm"]:
+            deny(422, "target_out_of_range")
+        if await db.active_ids(key):
+            deny(409, "desk_has_active_command")
+        device = await db.device(key)
+        now = self.clock()
+        status = posture(desk, now)
+        state, reason = "warning", None
+        if status not in STATIONARY:
+            state, reason = "blocked", status
+        elif target == desk["height_mm"]:
+            state, reason = "no_op", "already_at_target"
+        elif not device or not recent(device.last_seen_at, now, LEASE):
+            state, reason = "blocked", "device_offline_or_unmapped"
+        elif operation and device.device_id != operation.device_id:
+            state, reason = "blocked", "different_warning_device"
+        elif not operation and await db.device_busy(device.device_id):
+            deny(409, "warning_device_busy")
+        cmd = await db.add(dict(command_id=uuid4(), actor_id=actor.user_id, client_request_id=request_id,
+            operation_id=operation.id if operation else None, operator_session=actor.session_id, fingerprint=fingerprint, desk_id=key, device_id=device.device_id if device else None,
+            claim_id=claim.claim_id if role != "manager" else None, source="manager" if role == "manager" else "personal",
+            generation=desk["generation"], state=state, reason=reason, created_at=now, updated_at=now,
+            target_mm=target))
+        if state == "warning":
+            cmd.warned_at, cmd.pico_event_id, cmd.dashboard_event_id = now, *(events or (uuid4(), uuid4()))
+            if not operation:
+                db.warn(cmd, now + RECEIPT_LIMIT + COUNTDOWN + FRESH_FOR)
+        db.record(cmd, {"observed_mm":desk["height_mm"], "observed_at":desk["last_seen_at"]})
+        return public(cmd)
 
     async def _authorized(self, db, actor, key):
         cmd = await db.lock(key)
@@ -142,6 +152,10 @@ class DeskControl:
     async def cancel(self, actor, key):
         async with self.repository.transaction() as db:
             cmd = await self._authorized(db, actor, key)
+            if not await db.operator_valid(actor.session_id, self.clock()):
+                deny(409, "active_user_changed")
+            if cmd.operation_id:
+                Accounts.require_manager(actor)
             await cancel_locked(db, cmd, self.clock(), "browser_cancel")
             return public(cmd)
 
@@ -169,7 +183,13 @@ class DeskControl:
             return public(cmd)
 
     async def _interlock(self, db, cmd, desk):
+        if not await db.operator_valid(cmd.operator_session, self.clock()):
+            return "active_user_changed"
         device = await db.device(cmd.desk_id)
+        if cmd.operation_id:
+            invalid = await db.operation_interruption(cmd, self.clock())
+            if invalid:
+                return invalid
         role = await db.actor_role(cmd.actor_id)
         claim = await db.claim(cmd.desk_id)
         console = None
@@ -268,15 +288,13 @@ class DeskControl:
                 await transition(db, cmd, "no_op", self.clock(), "already_at_target",
                                  observed_mm=desk["height_mm"], observed_at=desk["last_seen_at"])
                 return
-            desk_id, target = cmd.desk_id, cmd.target_mm
-        try:
-            accepted = await self.adapter.set_target_mm(desk_id, target)
-        except IntegrationError:
-            accepted = None
-        async with self.repository.transaction() as db:
-            cmd = await db.lock(key)
-            if cmd.state != "dispatch_reserved":
-                return
+            # The reservation is already durable. Hold the operator and desk locks
+            # through the bounded PUT so a new login cannot overtake the final check.
+            target = cmd.target_mm
+            try:
+                accepted = await self.adapter.set_target_mm(cmd.desk_id, target)
+            except IntegrationError:
+                accepted = None
             now = self.clock()
             cmd.accepted_mm = accepted
             if accepted != target:

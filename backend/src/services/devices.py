@@ -17,7 +17,7 @@ def fail(status, code):
 
 def public(event):
     return {key:getattr(event, key) for key in ("event_id","desk_id","kind","command_id","reminder_id",
-            "created_at","expires_at")} | {"phase":"pending"}
+            "created_at","expires_at","operation_id")} | {"phase":"pending"}
 
 
 class Devices:
@@ -73,21 +73,28 @@ class Devices:
             events = await db.active("pico" if desk else "dashboard", now, desk,
                                      actor.user_id if actor and actor.role == "employee" else None, device_id)
             info = await db.command_info([e.command_id for e in events if e.command_id])
+            info.update(await db.operation_info([e.operation_id for e in events if e.operation_id]))
             events.sort(key=lambda e: (e.kind != "movement_warning", e.kind != WARNING))
-            return {"server_time":now, "items":[public(e) | info.get(e.command_id, {}) |
+            return {"server_time":now, "items":[public(e) | info.get(e.operation_id or e.command_id, {}) |
                     {"ttl_ms":int((e.expires_at-now).total_seconds()*1000)} for e in events]}
 
     async def presence(self, actor, cid, visible):
         async with self.repository.transaction() as db:
             await db.presence(actor.session_id, cid, self.clock(), visible)
 
-    async def respond(self, eid, action, desk=None, actor=None, cid=None, command=None, device_id=None):
+    async def respond(self, eid, action, desk=None, actor=None, cid=None, command=None, device_id=None, operation=None):
         async with self.repository.transaction() as db:
+            await db.lock_delivery()
             cmd = await db.commands.for_event(eid)
             reminder = await db.reminder_for_event(eid)
             event = await db.lock_event(eid)
             if not event:
                 fail(404, "unknown_event")
+            if operation is not None and operation != event.operation_id or event.operation_id and command is not None:
+                fail(409, "warning_identity_mismatch")
+            if event.operation_id:
+                from src.services.scheduling import operation_response
+                return await operation_response(db,event,action,self.clock(),actor,cid,operation,device_id)
             if actor:
                 if actor.role != "manager":
                     claim = await db.commands.claim(cmd.desk_id) if cmd else None

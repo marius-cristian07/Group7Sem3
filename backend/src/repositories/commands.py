@@ -4,6 +4,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.repositories.desks import StorageError
+from src.repositories.schedules import serialize, current_operator, SchedulingQueries
 from src.repositories.device_routing import movement_device
 from src.repositories.models import (CommandTransition, ConsolePresence, Desk, DeskClaim, DeskCommand,
                                      DeskReading, Event, LoginSession, PicoDevice, User)
@@ -19,6 +20,7 @@ class CommandRepository:
     async def transaction(self):
         try:
             async with self.sessions.begin() as session:
+                await serialize(session)
                 yield CommandQueries(session)
         except SQLAlchemyError:
             raise StorageError("Command storage unavailable") from None
@@ -27,6 +29,24 @@ class CommandRepository:
 class CommandQueries:
     def __init__(self, session):
         self.session = session
+        self.scheduling = SchedulingQueries(session)
+
+    async def operation_interruption(self, cmd, now):
+        from src.repositories.schedules import CleaningRun, Operation, RunDesk, superseded
+        op = await self.session.get(Operation, cmd.operation_id)
+        if op.leg == "raise":
+            run = await self.session.get(CleaningRun, op.run_id)
+            if run.return_at and now >= run.return_at:
+                return "cleaning_window_ended"
+        else:
+            member = await self.session.get(RunDesk, (op.run_id, cmd.desk_id))
+            raised = await self.session.get(DeskCommand, member.raise_id)
+            if await superseded(self.session, raised, member):
+                return "intervening_change"
+
+    async def operator_valid(self, sid, now):
+        active = await current_operator(self.session, now)
+        return active is not None and active.session_id == sid
 
     async def actor_lock(self, uid):
         return await self.session.scalar(select(User.role).where(User.user_id == uid).with_for_update())
@@ -101,7 +121,15 @@ class CommandQueries:
         return True
 
     async def close_warnings(self, command_id, now):
-        await self.session.execute(update(Event).where(Event.command_id == command_id).values(expires_at=now))
+        await self.session.flush()
+        command = await self.session.get(DeskCommand, command_id)
+        if command.operation_id:
+            pending = await self.session.scalar(select(DeskCommand.command_id).where(
+                DeskCommand.operation_id == command.operation_id, DeskCommand.state.in_(("warning","countdown"))).limit(1))
+            if not pending:
+                await self.session.execute(update(Event).where(Event.operation_id == command.operation_id).values(expires_at=now))
+        else:
+            await self.session.execute(update(Event).where(Event.command_id == command_id).values(expires_at=now))
 
     def record(self, cmd, evidence):
         self.session.add(CommandTransition(command_id=cmd.command_id, state=cmd.state,
