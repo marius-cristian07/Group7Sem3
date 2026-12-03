@@ -35,7 +35,13 @@ python -m venv .local/usb-venv
 & .local/usb-venv/Scripts/python.exe tools/usb_bridge.py
 ~~~
 
-On later physical starts run `docker compose up -d --wait`, then run the last bridge command in a terminal and leave it open. Check **Physical USB Pico online** in the dashboard. A board heartbeat requires a fresh serial response. Unplugging expires the six-second lease. Each backend accepts only its configured device kind. The two example binding IDs use separate registration desks and either selected device covers the whole office. Switch modes while idle, stop the old client, rerun configuration and recreate the backend with the startup commands above. Remove any shell-level PICO_MODE override when using the saved setting.
+On later physical starts, plug in the Pico, start Docker Desktop and run this one command from the project directory:
+
+~~~powershell
+powershell -ExecutionPolicy Bypass -File .\tools\start-physical.ps1
+~~~
+
+The launcher starts the four containers, prints the dashboard link, then runs the USB bridge in that terminal. Keep the terminal open while using the Pico. The bridge waits for a disconnected board and resumes when it reconnects. If a bridge is already producing a fresh heartbeat, the launcher uses that connection. Press Ctrl-C to stop the bridge when finished; the containers keep running. Check **Physical USB Pico online** in the dashboard. A board heartbeat requires a fresh serial response. Unplugging expires the six-second lease. Each backend accepts only its configured device kind. The two example binding IDs use separate registration desks and either selected device covers the whole office. Switch modes while idle, stop the old client, rerun configuration and recreate the backend with the startup commands above. Remove any shell-level PICO_MODE override when using the saved setting.
 
 **Stop and restart.** Stop the bridge with Ctrl-C. Use `docker compose --profile mock stop` to retain the simulator container as well as the PostgreSQL volume. Run the normal start command for the chosen mode to resume. **Disposable reset only.** Running `docker compose --profile mock down --volumes` deletes the selected project's database and simulator container. Use a uniquely named test project and check `docker compose ls` before resetting. To rehearse setup beside an existing demo, use a separate checkout and set these in its PowerShell session **before** the software startup commands.
 
