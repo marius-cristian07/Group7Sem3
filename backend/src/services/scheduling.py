@@ -181,7 +181,11 @@ class Scheduling:
             scheduled_at=scheduled,start_at=start,return_at=end,settings=settings,reason=reason,
             return_pending=end is not None and not skip)
         await q.add(run)
-        for key in await q.scope(settings["scope"]):
+        scope = settings["scope"]
+        desks = await q.scope(scope)
+        if "desk_ids" in scope and set(desks) != set(scope["desk_ids"]):
+            deny(422, "unknown_desk_selection")
+        for key in desks:
             claim = await db.claim(key)
             await q.add(RunDesk(run_id=run.id,desk_id=key,claim_id=claim.claim_id if claim else None,
                                  raise_reason=reason if skip else None,

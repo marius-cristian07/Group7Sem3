@@ -26,6 +26,7 @@ def main():
         desks = page.request.get(base + "/api/desks").json()["items"]
         assert len(desks) == 7 and all(d["actionable"] and d["height_mm"] != 1173 for d in desks)
         panel = page.get_by_role("article", name="Manager group controls")
+        panel.get_by_label("Select all desks").check()
         panel.get_by_label("Group target (mm)").fill("1173")
         with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/group-moves")) as created:
             panel.get_by_role("button", name="Request group movement").click()
@@ -33,7 +34,7 @@ def main():
         assert response.status == 202,response.status
         run = response.json()["run_id"]
         url = base+"/api/cleaning-runs/"+run
-        end = time.monotonic()+10
+        end = time.monotonic()+6
         while True:
             result = page.request.get(url).json()
             targets = [d["raise"] for d in result["desks"]]

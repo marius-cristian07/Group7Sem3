@@ -35,15 +35,19 @@ export default function MovementPanel({desk, manager, token, command, refresh}) 
     } catch (e) { setMessage(e.message) }
     finally { setBusy(false) }
   }
-  return <section aria-label="Desk movement"><h3>Desk movement</h3>
-    <p>{desk.warning_device === 'physical' ? 'Physical Pico warning. Tap its button to cancel during the countdown.'
-      : desk.warning_device === 'mock' ? 'Simulated Pico warning. Use the dashboard to cancel this desk.'
-      : 'Connect a warning device to this desk before requesting movement.'}</p>
-    <form onSubmit={e => {e.preventDefault(); submit('move')}}>
-      <label>Target height (mm) <input type="number" step="1" min={desk.min_mm} max={desk.max_mm}
-        required value={target} onChange={e => setTarget(e.target.value)} /></label>{' '}
-      <button disabled={busy || !desk.warning_device || !desk.actionable || active.includes(current?.state)}>Request movement</button>
-    </form>
+  if (manager && current?.state !== 'uncertain') return null
+  const heading = manager ? 'Movement review' : 'Desk movement'
+  return <section aria-label={heading}><h3>{heading}</h3>
+    {!manager && <>
+      <p>{desk.warning_device === 'physical' ? 'Physical Pico warning. Tap its button to cancel during the countdown.'
+        : desk.warning_device === 'mock' ? 'Simulated Pico warning. Use the dashboard to cancel this desk.'
+        : 'Connect a warning device to this desk before requesting movement.'}</p>
+      <form onSubmit={e => {e.preventDefault(); submit('move')}}>
+        <label>Target height (mm) <input type="number" step="1" min={desk.min_mm} max={desk.max_mm}
+          required value={target} onChange={e => setTarget(e.target.value)} /></label>{' '}
+        <button disabled={busy || !desk.warning_device || !desk.actionable || active.includes(current?.state)}>Request movement</button>
+      </form>
+    </>}
     {command.failed && <p role="alert">Command status unavailable.</p>}
     {current && <><p role="status">{labels[current.state]} · {current.target_mm} mm
       {current.reason && <> · {current.reason.replaceAll('_',' ')}</>}</p>

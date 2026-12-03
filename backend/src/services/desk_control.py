@@ -11,7 +11,7 @@ from src.services.ergonomics import FRESH_FOR, classify
 
 LEASE = timedelta(seconds=6)
 RECEIPT_LIMIT = timedelta(seconds=30)
-COUNTDOWN = timedelta(seconds=15)
+COUNTDOWN = timedelta(seconds=10)
 SETTLE_LIMIT = timedelta(seconds=35)
 BEFORE_SEND = ("warning", "countdown")
 STATIONARY = ("seated", "standing")

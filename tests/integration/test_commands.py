@@ -99,7 +99,7 @@ class Gate:
 
     async def due(self,c):
         await self.receipts(c)
-        await self.step(14)
+        await self.step(9)
         await self.fresh(1)
 
 
@@ -166,8 +166,8 @@ async def test_roles_idempotency_and_receipt_deadline():
             await g.devices.respond(c["pico_event_id"],"acknowledge",desk=g.key,device_id=g.device)
         await g.receipts(c)
         deadline = (await g.read(c))["cancel_until"]
-        assert deadline == g.clock()+timedelta(seconds=15)
-        await g.step(14)
+        assert deadline == g.clock()+timedelta(seconds=10)
+        await g.step(9)
         await g.receipts(c)
         assert (await g.read(c))["cancel_until"] == deadline and not g.puts
         await g.step(1)

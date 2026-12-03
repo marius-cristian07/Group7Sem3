@@ -13,8 +13,15 @@ class All(Body):
     all: Literal[True]
 
 
-class Zone(Body):
-    zone: str = Field(min_length=1,max_length=100)
+class SelectedDesks(Body):
+    desk_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def unique_desks(self):
+        if len(set(self.desk_ids)) != len(self.desk_ids):
+            raise ValueError("Duplicate desk")
+        self.desk_ids.sort()
+        return self
 
 
 Height = Annotated[StrictInt, Field(ge=680,le=1320)]
@@ -22,7 +29,7 @@ Wall = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 
 
 class Window(Body):
-    scope: All | Zone
+    scope: All
     timezone: Literal["Europe/Copenhagen"]
     weekdays: list[Annotated[StrictInt, Field(ge=1,le=7)]] = Field(min_length=1,max_length=7)
     start_local: Wall
@@ -46,7 +53,7 @@ class Manual(Body):
 
 
 class Group(Body):
-    scope: All | Zone
+    scope: All | SelectedDesks
     target_mm: Height
     client_request_id: UUID
 

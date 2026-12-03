@@ -78,7 +78,9 @@ async def members(session, operation):
 
 async def scoped_desks(session, scope):
     query = select(Desk.desk_id).order_by(Desk.desk_id)
-    if "zone" in scope:
+    if "desk_ids" in scope:
+        query = query.where(Desk.desk_id.in_(scope["desk_ids"]))
+    elif "zone" in scope:
         query = query.where(Desk.zone == scope["zone"])
     return list(await session.scalars(query))
 

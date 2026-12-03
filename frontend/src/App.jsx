@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import OperationResults from './OperationResults'
+import GroupMovement from './GroupMovement'
 import CleaningPanel from './CleaningPanel'
 import MovementPanel from './MovementPanel'
 import EventPanel from './EventPanel'
@@ -74,6 +76,8 @@ export function Dashboard({ session, onLogout }) {
   const floor = useRefresh(loadFloor, 'floor', revision)
   const manager = session.role === 'manager'
   const [selected, setSelected] = useState(null)
+  const [groupIds, setGroupIds] = useState([])
+  const [runId, setRunId] = useState('')
   const desks = floor.data?.items ?? []
   const desk = desks.find(d => d.desk_id === selected) ?? desks[0]
   const canMove = manager || desk?.claimed_by_me
@@ -103,7 +107,12 @@ export function Dashboard({ session, onLogout }) {
         </section>)}
         <EventPanel session={session} desks={desks} />
         {degraded && <p className="notice">{floor.data?.diagnostic || 'Showing the last available desk data.'}</p>}
-        {desks.length > 0 && <FloorPlan desks={desks} selected={desk.desk_id} onSelect={setSelected} />}
+        {desks.length > 0 && <FloorPlan desks={desks} selected={desk.desk_id} onSelect={setSelected}
+          groupIds={manager ? groupIds : null} onToggle={id => setGroupIds(ids =>
+            ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id])} />}
+        {manager && desks.length > 0 && <GroupMovement desks={desks} groupIds={groupIds}
+          setGroupIds={setGroupIds} token={session.csrf_token} onRun={setRunId} />}
+        {manager && <OperationResults desks={desks} token={session.csrf_token} selected={runId} setSelected={setRunId} />}
         {desk && <DeskDetail desk={desk} manager={manager} errors={errors}><Ownership key={desk.desk_id} desk={desk} session={session} refresh={refresh} />
           {!canMove && <p>{desks.some(d => d.claimed_by_me)
             ? 'Release your current desk before claiming this one.'
@@ -113,7 +122,7 @@ export function Dashboard({ session, onLogout }) {
             command={command} refresh={refresh} />}</DeskDetail>}
         {!floor.data && !floor.failed && <p>Loading desk readings…</p>}
         {floor.data && !desks.length && <p>No desks discovered yet.</p>}
-        {manager && <CleaningPanel desks={desks} token={session.csrf_token} />}
+        {manager && <CleaningPanel setSelected={setRunId} token={session.csrf_token} />}
         <AccountPanel session={session} refresh={refresh} onLogout={onLogout} />
       </main>
     </>

@@ -56,8 +56,8 @@ it('cancels the old detail request and ignores its late response after selection
   await act(async () => finishOld([
     {generation:1, source_time_s:120, error_code:93, first_observed_at:data.last_seen_at}
   ]))
-  expect(host.querySelector('article').getAttribute('aria-label')).toBe('Details for Desk B')
-  expect(host.querySelector('article').textContent).toContain('No recorded errors.')
+  expect(host.querySelector('article[aria-label^="Details"]').getAttribute('aria-label')).toBe('Details for Desk B')
+  expect(host.querySelector('article[aria-label^="Details"]').textContent).toContain('No recorded errors.')
 })
 
 it('shows managers the desk ID and historical errors', () => {
@@ -78,6 +78,8 @@ it('shows employees a friendly name even before discovery resolves the desk name
   for (const hidden of ['private-id', 'Desk ID', 'Reading history', 'Historical errors']) {
     expect(host.textContent).not.toContain(hidden)
   }
+  expect(host.querySelector('.desk-check')).toBeNull()
+  expect(host.querySelector('[aria-label="Manager group controls"]')).toBeNull()
   expect(errors).not.toHaveBeenCalled()
 })
 
@@ -91,8 +93,33 @@ it.each([
   vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:desks, monitoring:'online'})
   vi.spyOn(api, 'api').mockResolvedValue({items:[], sit_mm:720, stand_mm:1150, sit_limit_min:45})
   await act(async () => root.render(<Dashboard session={{role:'employee'}} />))
+  expect(host.querySelector('[aria-label="Desk movement"]')).not.toBeNull()
   const timer = host.querySelector('[aria-label="Sitting timer"]')
   expect(timer.textContent).toContain('Time at sitting height while claimed')
   expect(timer.textContent).toContain('2 min 5 s')
   expect(timer.textContent).toContain(feedback)
+})
+
+it('submits exactly the checked floor desks and supports selecting and clearing all', async () => {
+  const desks = ['a','b','c','d'].map((id, x) => ({...data, x, desk_id:id, name:'Desk '+id}))
+  vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:desks, monitoring:'online'})
+  vi.spyOn(api, 'fetchErrors').mockResolvedValue([])
+  const calls = vi.spyOn(api, 'api').mockImplementation(async path =>
+    path === 'group-moves' || path === 'cleaning-runs/demo' ? {run_id:'demo',desks:[]} : {items:[]})
+  await act(async () => root.render(<Dashboard session={{role:'manager'}} />))
+  expect(host.querySelector('[aria-label="Desk movement"]')).toBeNull()
+  const boxes = host.querySelectorAll('.desk-check')
+  const panel = host.querySelector('[aria-label="Manager group controls"]')
+  const all = panel.querySelector('input[type=checkbox]')
+  expect(panel.querySelector('button').disabled).toBe(true)
+  act(() => {boxes[1].click(); boxes[3].click()})
+  expect(all.indeterminate).toBe(true)
+  await act(async () => panel.querySelector('form').dispatchEvent(new Event('submit', {bubbles:true,cancelable:true})))
+  expect(calls).toHaveBeenCalledWith('group-moves', expect.objectContaining({
+    body:expect.objectContaining({scope:{desk_ids:['b','d']}})
+  }))
+  act(() => all.click())
+  expect([...boxes].every(box => box.checked)).toBe(true)
+  act(() => all.click())
+  expect(panel.querySelector('button').disabled).toBe(true)
 })

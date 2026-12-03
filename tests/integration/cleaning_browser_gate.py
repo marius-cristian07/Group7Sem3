@@ -60,7 +60,7 @@ def main():
                 try:
                     wait_for(lambda: json.loads(compose("exec", "-T", "backend", "python", "-m",
                         "src.device_admin", "status", binding["device_id"]))["online"], "mock heartbeat")
-                    panel = page.get_by_role("article", name="Manager group controls")
+                    panel = page.get_by_role("article", name="Cleaning schedules")
                     panel.get_by_label("Enabled").uncheck()
                     panel.get_by_label("Start (Copenhagen)").fill("01:00")
                     panel.get_by_label("End (Copenhagen)").fill("01:02")
@@ -91,7 +91,7 @@ def main():
                             latest = max(datetime.fromisoformat(c[k]) for k in ("dashboard_receipt_at", "pico_receipt_at"))
                             delays.append((datetime.fromisoformat(c["reserved_at"]) - latest).total_seconds())
                             assert c["accepted_mm"] == c["target_mm"] and c["settled_at"]
-                        assert min(delays) >= 15
+                        assert min(delays) >= 10
                         print(leg, "7 observed completions; earliest reservation after later receipt",
                               round(min(delays), 3), "s", flush=True)
                         if leg == "raise":

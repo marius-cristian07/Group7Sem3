@@ -110,7 +110,7 @@ async def test_two_legs_restart_and_intervening_move():
         back=await warn(g,run,"return")
         assert back["operation_id"]!=raised["operation_id"] and back["event_id"]!=raised["event_id"]
         assert [d["desk_id"] for d in back["desks"]]==[g.key]
-        await advance(g,14)
+        await advance(g,9)
         assert len(g.fleet.puts)==3
         await advance(g,2)
         assert g.fleet.puts[-1]==(g.key,720) and len(g.fleet.puts)==4
@@ -124,7 +124,7 @@ async def test_group_blocks_and_overlap(case):
     async with demo() as g:
         with pytest.raises(AccountError):
             await g.service.start(g.employee,uuid4(),group={"scope":{"all":True},"raise_mm":1100})
-        group={"scope":{"zone":"Office"},"raise_mm":1100}
+        group={"scope":{"desk_ids":[g.key,"second"]},"raise_mm":1100}
         rid=uuid4()
         first=await g.service.start(g.manager,rid,group=group)
         assert await g.service.start(g.manager,rid,group=group)==first
@@ -135,7 +135,7 @@ async def test_group_blocks_and_overlap(case):
         assert all(d["raise"]["reason"]=="warning_device_busy" for d in
                    (await g.service.runs(g.manager,overlap["run_id"]))["desks"])
         event=await warn(g,run,"raise",screen=case!="missing")
-        assert len(event["desks"])==2
+        assert {d["desk_id"] for d in event["desks"]} == {g.key, "second"}
         if case=="cancel":
             for _ in range(2):
                 await g.devices.respond(event["event_id"],"cancel",desk="second",device_id="physical")

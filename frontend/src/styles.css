@@ -66,3 +66,8 @@ dt { color: #50665a; font-size: .9rem; }
 .cleaning input[type=number] { width: 7rem; }
 .cleaning form p { width: 100%; color: #50665a; }
 .cleaning section li { margin: .6rem 0; }
+
+.desk-check { align-self: start; justify-self: end; z-index: 1; width: 1.15rem; height: 1.15rem;
+  margin: .65rem; cursor: pointer; accent-color: #285a49; }
+.desk-tile:has(+ .desk-check) { padding-right: 2rem; }
+.desk-tile:has(+ .desk-check:checked) { background: #e0efd9; border-color: #285a49; }

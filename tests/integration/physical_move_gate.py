@@ -43,11 +43,15 @@ def main():
         target = args.target if args.target is not None else (initial + 32 if initial <= 1288 else initial - 32)
         assert target != initial
         before = puts()
-        page.get_by_label("Target height (mm)").fill(str(target))
-        with page.expect_response(lambda r:r.url.endswith("/move") and r.request.method == "POST") as response:
-            page.get_by_role("button", name="Request movement", exact=True).click()
+        page.locator(f'button[data-desk-id="{desk}"] + input.desk-check').check()
+        page.get_by_label("Group target (mm)").fill(str(target))
+        with page.expect_response(lambda r:r.url.endswith("/group-moves") and r.request.method == "POST") as response:
+            page.get_by_role("button", name="Request group movement", exact=True).click()
         assert response.value.status == 202, response.value.status
-        cid = response.value.json()["command_id"]
+        run = read("cleaning-runs/" + response.value.json()["run_id"])
+        member, = run["desks"]
+        assert member["desk_id"] == desk
+        cid = member["raise"]["command_id"]
         print("Command", cid, "desk", desk, "from", initial, "to", target, flush=True)
         end = time.monotonic() + 55
         last = None
@@ -68,7 +72,7 @@ def main():
             assert state == "completed" and after-before == 1
             date = datetime.fromisoformat
             later = max(date(cmd["pico_receipt_at"]), date(cmd["dashboard_receipt_at"]))
-            assert (date(cmd["cancel_until"])-later).total_seconds() == 15
+            assert (date(cmd["cancel_until"])-later).total_seconds() == 10
             assert date(cmd["reserved_at"]) >= date(cmd["cancel_until"])
             assert cmd["observed_mm"] == cmd["accepted_mm"] == target
         elif args.case == "cancel":
