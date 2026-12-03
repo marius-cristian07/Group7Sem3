@@ -8,7 +8,6 @@ from src.repositories.desks import StorageError
 from src.services.ergonomics import FLAGS, FRESH_FOR, active_fault, classify, observe_sitting
 
 logger = logging.getLogger("uvicorn.error")
-SAMPLE_EVERY = timedelta(seconds=60)
 FIELDS = ("height_mm", "speed_mm_s", "source_status", *FLAGS, "activations", "sit_stand_count")
 
 
@@ -18,7 +17,14 @@ def continuity_at(row, now):
     return row["continuity"]
 
 
+def display_fields(row):
+    posture = classify(row, "fresh")
+    return dict(available=row["continuity"] != "offline",
+                baseline_posture=posture if posture in ("seated", "standing") else None)
+
+
 def desk_view(row, now, viewer=None):
+    row = row | display_fields(row)
     continuity = continuity_at(row, now)
     claimant = row.get("claimant")
     threshold = (row["sit_mm"] + row["stand_mm"]) / 2 if claimant else 1000
@@ -89,15 +95,13 @@ class Monitoring:
             await self._expire(row, at)
         values = {f: getattr(snapshot, f) for f in FIELDS}
         status = classify(values, "fresh")
-        values["baseline_posture"] = status if status in ("seated", "standing") else None
         reset = row["source_epoch"] != self.epoch or any(
             row[k] is not None and values[k] < row[k] for k in ("activations", "sit_stand_count")
         )
-        changed = any(row[k] != v for k, v in values.items())
-        heartbeat = snapshot.speed_mm_s == 0 and (
-            row["last_sample_at"] is None or at - row["last_sample_at"] >= SAMPLE_EVERY
-        )
-        sample = row["continuity"] != "fresh" or changed or heartbeat or reset
+        previous_status = classify(row, row["continuity"])
+        sample = (reset or previous_status != status or
+                  (status != "moving" and values["height_mm"] != row["height_mm"]) or
+                  any(values[k] != row[k] for k in (*FLAGS, "source_status")))
         previous = None
         if (not reset and status in ("seated","standing") and classify(row,row["continuity"]) in ("seated","standing")
                 and row["height_mm"] == snapshot.height_mm and at - row["last_seen_at"] < FRESH_FOR):
@@ -195,7 +199,7 @@ class Monitoring:
         if await self.desks.desk(key) is None:
             raise UnknownDesk()
         rows = await self.desks.history(key, limit)
-        return {"items": [dict(row, status=classify(row, row["continuity"])) for row in rows]}
+        return {"items": [dict(row, **display_fields(row), status=classify(row, row["continuity"])) for row in rows]}
 
     async def errors(self, key, limit):
         return {"items": await self.desks.errors(key, limit)}

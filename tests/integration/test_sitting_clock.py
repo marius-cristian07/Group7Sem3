@@ -90,7 +90,7 @@ async def exercise(sessions):
 
     async def history():
         async with sessions() as session:
-            return list(await session.scalars(select(Reminder).order_by(Reminder.sent_at, Reminder.seq)))
+            return (await session.execute(select(Reminder.seq, Reminder.due_at, Event.created_at.label("sent_at"), Event.response_at).join(Event, Event.reminder_id == Reminder.reminder_id).order_by(Event.created_at, Reminder.seq))).all()
 
     async with sessions.begin() as session:
         session.add(User(user_id=actor.user_id, email="clock@example.test", password_hash="fixture", role=actor.role))

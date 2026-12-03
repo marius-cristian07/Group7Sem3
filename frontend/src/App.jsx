@@ -61,7 +61,7 @@ export function DeskDetail({ desk, errors, manager, children }) {
         {errors.failed && <p role="status">Historical errors are unavailable.</p>}
         {errors.data ? (errors.data.length ? <ul>{errors.data.map(e =>
             <li key={[e.generation, e.source_time_s, e.error_code].join('/')}>
-              <strong>E{e.error_code}</strong> · source {e.source_time_s} s · generation {e.generation}
+              <strong>{e.error_code === 93 ? "Collision (E93)" : "Error E" + e.error_code}</strong>
               <br />First observed <Timestamp value={e.first_observed_at} />
             </li>)}</ul> : <p>No recorded errors.</p>)
           : !errors.failed && <p>Loading historical errors...</p>}

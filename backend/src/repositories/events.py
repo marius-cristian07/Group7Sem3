@@ -10,7 +10,7 @@ from src.repositories.schedules import Operation, Operator, serialize
 from src.repositories.commands import CommandQueries
 from src.repositories.device_routing import shared_device
 from src.repositories.desks import StorageError
-from src.repositories.models import ConsolePresence, ConsoleReceipt, Desk, DeskClaim, DeskCommand, Event, LoginSession, PicoDevice, Reminder
+from src.repositories.models import ConsolePresence, Desk, DeskClaim, DeskCommand, Event, LoginSession, PicoDevice, Reminder
 
 
 class EventRepository:
@@ -110,10 +110,6 @@ class EventQueries:
         return await self.session.scalar(select(Reminder).join(Event, Event.reminder_id == Reminder.reminder_id)
             .where(Event.event_id == event_id).with_for_update(of=Reminder))
 
-    async def record_reminder_response(self, reminder_id, action, at):
-        values = {"delivered_at": at} if action == "delivered" else {"response": action, "response_at": at}
-        await self.session.execute(update(Reminder).where(Reminder.reminder_id == reminder_id).values(**values))
-
     async def lock_event(self, event_id):
         return await self.session.scalar(select(Event).where(Event.event_id == event_id).with_for_update())
 
@@ -134,7 +130,3 @@ class EventQueries:
     async def console_seen(self, sid, cid):
         return await self.session.scalar(select(ConsolePresence.seen_at).where(ConsolePresence.session_id == sid,
                                                     ConsolePresence.console_id == cid).with_for_update())
-
-    async def receipt(self, event_id, sid, cid, now):
-        await self.session.execute(insert(ConsoleReceipt).values(event_id=event_id, session_id=sid,
-            console_id=cid, delivered_at=now).on_conflict_do_nothing())

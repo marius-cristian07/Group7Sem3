@@ -132,7 +132,7 @@ async def test_sampling_and_404_backoff():
         for second in range(61):
             clock[0] = NOW + timedelta(seconds=second)
             await monitor.poll_once()
-        assert len(repo.samples) == 2 and repo.rows[FIRST]["last_seen_at"] == clock[0]
+        assert len(repo.samples) == 1 and repo.rows[FIRST]["last_seen_at"] == clock[0]
         assert len(repo.errors_seen) == 1
         body["usage"]["activationsCounter"] -= 1
         await monitor.poll_once()

@@ -41,7 +41,7 @@ def test_source_database_api_and_frontend_proxy_agree():
         assert http.get("http://backend:8000/api/health/ready").json() == {"status": "ready"}
     engine = create_engine(database_url())
     with engine.connect() as conn:
-        assert conn.scalar(text("select version_num from alembic_version")) == "007"
+        assert conn.scalar(text("select version_num from alembic_version")) == "008"
         assert conn.scalar(text("select height_mm from desks where desk_id=:desk"), {"desk": desk_id}) == height
         assert conn.scalar(text("select height_mm from desk_readings where desk_id=:desk and observed_at<=:ts "
                                 "order by observed_at desc, id desc limit 1"),

@@ -55,7 +55,6 @@ class DeskView(TelemetryView):
     min_mm: int
     max_mm: int
     last_seen_at: datetime | None
-    last_discovered_at: datetime | None
     active_fault: bool
     actionable: bool
     claimed_by_me: bool

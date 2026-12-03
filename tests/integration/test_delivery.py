@@ -70,7 +70,7 @@ def test_diagnostic_delivery():
         assert call(a,"response",response).status_code == 200
         assert call(a,"response",response | {"action":"acknowledge"}).status_code == 409
         with engine.begin() as conn:
-            assert conn.scalar(text("select count(*) from console_receipts where event_id=:eid"),{"eid":warn["dashboard"]}) == 1
+            assert conn.scalar(text("select delivered_at is not null from events where event_id=:eid"),{"eid":warn["dashboard"]})
             conn.execute(text("update pico_devices set last_seen_at=now()-interval '6 seconds' where device_id=:id"),{"id":a["device_id"]})
             conn.execute(text("update events set expires_at=now() where event_id=:id"),{"id":nudge["pico"]})
         assert not json.loads(admin("status",a["device_id"]))["online"]

@@ -123,6 +123,13 @@ def test_upgrade_preserves_stage1_identity_and_history():
                         assert row.pop("operator_session") is None
                 assert rows==expected
             assert conn.scalar(text("select count(*) from cleaning_runs"))==0
+        subprocess.run(["alembic","upgrade","008"],check=True,env=env)
+        with isolated.connect() as conn:
+            assert conn.scalar(text("select count(*) from desks")) == 5
+            assert conn.scalar(text("select count(*) from desk_commands")) == 1
+            assert conn.scalar(text("select count(*) from reminders")) == 1
+            assert conn.scalar(text("select count(*) from desk_errors")) == 5
+            assert conn.scalar(text("select version_num from alembic_version")) == "008"
     finally:
         isolated.dispose()
         with admin.begin() as conn:

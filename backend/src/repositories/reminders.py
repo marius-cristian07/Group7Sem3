@@ -31,7 +31,7 @@ class ReminderQueries:
         await self.session.flush()
 
     async def latest(self, episode_id):
-        return (await self.session.execute(select(Reminder.__table__).where(Reminder.episode_id == episode_id)
+        return (await self.session.execute(select(Reminder.__table__, Event.response, Event.response_at).join(Event, Event.reminder_id == Reminder.reminder_id).where(Reminder.episode_id == episode_id)
             .order_by(Reminder.seq.desc()).limit(1).with_for_update())).one_or_none()
 
     async def end_episode(self, claim_id, reason, at):
@@ -42,15 +42,13 @@ class ReminderQueries:
                                    .values(end_reason=reason, ended_at=at))
         reminder = await self.latest(episode.episode_id)
         if reminder and reminder.response is None:
-            await self.session.execute(update(Reminder).where(Reminder.reminder_id == reminder.reminder_id)
-                                       .values(response="expired", response_at=at))
             await self.session.execute(update(Event).where(Event.reminder_id == reminder.reminder_id)
                 .values(response="expired", response_at=at, expires_at=at))
 
     async def issue(self, episode, desk_id, seq, due, at, expires):
         rid = uuid4()
         await self.session.execute(insert(Reminder).values(reminder_id=rid, claim_id=episode.claim_id,
-            episode_id=episode.episode_id, seq=seq, due_at=due, sent_at=at))
+            episode_id=episode.episode_id, seq=seq, due_at=due))
         await self.session.execute(insert(Event).values(event_id=uuid4(), group_id=rid, desk_id=desk_id,
             kind="sitting_reminder", audience="pico", reminder_id=rid, created_at=at, expires_at=expires))
 

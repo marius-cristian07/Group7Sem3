@@ -375,7 +375,7 @@ async def test_shared_board_routes_only_the_selected_command():
         async with g.sessions.begin() as s:
             from src.repositories.models import Desk
             row = await s.get(Desk, home)
-            row.available, row.continuity = True, "fresh"
+            row.continuity = "fresh"
         with pytest.raises(AccountError, match="Active user changed"):
             await g.control.create(g.manager, home, 752, uuid4())
         assert not (await g.devices.snapshot(desk=g.key, device_id=g.device))["items"]

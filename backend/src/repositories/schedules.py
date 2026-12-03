@@ -8,6 +8,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.repositories.models import Base, Desk, DeskClaim, DeskCommand, DeskReading, LoginSession, User
 
 
+class ProcessedRequest(Base):
+    __tablename__ = "processed_requests"
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(primary_key=True)
+    resource_id: Mapped[UUID]
+    payload: Mapped[dict] = mapped_column(JSONB)
+
+
 class Schedule(Base):
     __tablename__ = "schedules"
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -37,10 +46,8 @@ class Operation(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     run_id: Mapped[UUID] = mapped_column(ForeignKey("cleaning_runs.id"))
     leg: Mapped[str]
-    actor: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"))
     session_id: Mapped[UUID | None]
     device_id: Mapped[str | None] = mapped_column(ForeignKey("pico_devices.device_id"))
-    target_mm: Mapped[int]
 
 
 class RunDesk(Base):
@@ -100,26 +107,8 @@ async def superseded(session, cmd, run_desk):
             DeskClaim.released_at >= cmd.created_at)).limit(1))
     if later or changed:
         return True
-    reading = DeskReading
-    baseline = (await session.execute(select(reading.activations, reading.sit_stand_count).where(
-        reading.desk_id == cmd.desk_id, reading.generation == cmd.generation,
-        reading.continuity == "fresh", reading.height_mm == cmd.accepted_mm, reading.speed_mm_s == 0,
-        reading.observed_at <= cmd.settled_at).order_by(reading.observed_at.desc(), reading.id.desc()).limit(1))).first()
-    if baseline is None or None in baseline:
-        return True
-    # A stale marker has no sensor values. After restart the simulator's monotonic
-    # activation counter distinguishes an idle desk from an unobserved out-and-back move.
-    changed_sample = or_(
-        reading.height_mm.is_distinct_from(cmd.accepted_mm), reading.speed_mm_s.is_distinct_from(0),
-        reading.activations.is_distinct_from(baseline.activations),
-        reading.sit_stand_count.is_distinct_from(baseline.sit_stand_count),
-        reading.anti_collision, reading.position_lost, reading.overload_up, reading.overload_down,
-        reading.source_status.is_distinct_from("Normal"))
-    observation = await session.scalar(select(reading.id).where(
-        reading.desk_id == cmd.desk_id, reading.observed_at > cmd.settled_at,
-        or_(reading.generation != cmd.generation, reading.continuity.not_in(("fresh", "stale")),
-            (reading.continuity == "fresh") & changed_sample)).limit(1))
-    return observation is not None
+    desk = await session.get(Desk, cmd.desk_id)
+    return desk.last_activity_at is not None and desk.last_activity_at > cmd.settled_at
 
 
 class SchedulingQueries:
@@ -146,8 +135,17 @@ class SchedulingQueries:
         return list(await self.session.scalars(select(CleaningRun).where(
             CleaningRun.return_pending,CleaningRun.return_at <= now).order_by(CleaningRun.return_at)))
 
+    async def prune(self, now):
+        from src.repositories.retention import prune
+        await prune(self.session, now)
+
     async def recent(self):
-        return list(await self.session.scalars(select(CleaningRun).order_by(CleaningRun.start_at.desc()).limit(50)))
+        latest = select(CleaningRun.id).order_by(CleaningRun.start_at.desc(), CleaningRun.id.desc()).limit(1)
+        active = select(Operation.run_id).join(DeskCommand, DeskCommand.operation_id == Operation.id).where(
+            DeskCommand.state.in_(("warning","countdown","dispatch_reserved","moving","uncertain")))
+        return list(await self.session.scalars(select(CleaningRun).where(or_(
+            CleaningRun.id.in_(latest), CleaningRun.id.in_(active), CleaningRun.return_pending,
+            CleaningRun.reason == "return_decision_required")).order_by(CleaningRun.start_at.desc(), CleaningRun.id.desc())))
 
     async def replay(self,actor,key):
         return await self.session.scalar(select(CleaningRun).where(CleaningRun.actor==actor,CleaningRun.request_id==key))
@@ -187,7 +185,7 @@ class SchedulingQueries:
                                "nonexistent_start", "manager_unavailable"}
                     missing_state = "skipped" if reason in skipped else "blocked"
                 row[leg] = ({"command_id":cmd.command_id,"state":cmd.state,"reason":cmd.reason,
-                             "accepted_mm":cmd.accepted_mm,"settled_at":cmd.settled_at} if cmd else
+                             "target_mm":cmd.target_mm,"observed_mm":cmd.observed_mm,"accepted_mm":cmd.accepted_mm,"settled_at":cmd.settled_at} if cmd else
                             {"command_id":None, "state":missing_state, "reason":reason})
             rows.append(row)
         return dict(run_id=run.id,start_at=run.start_at,return_at=run.return_at,reason=run.reason,

@@ -5,7 +5,7 @@ from uuid import uuid4, uuid5
 from zoneinfo import ZoneInfo
 import logging
 
-from src.repositories.schedules import CleaningRun, Operation, RunDesk, Schedule
+from src.repositories.schedules import CleaningRun, Operation, RunDesk, Schedule, ProcessedRequest
 from src.repositories.desks import StorageError
 from src.services.accounts import Accounts, AccountError
 from src.services.desk_control import (BEFORE_SEND, COUNTDOWN, FRESH_FOR, LEASE, RECEIPT_LIMIT,
@@ -68,8 +68,6 @@ async def operation_response(db,event,action,now,actor,cid,operation,device_id):
         for row in pending:
             await command_receipt(db.commands,row,event,now,actor,cid)
         event.delivered_at = event.delivered_at or now
-        if actor:
-            await db.receipt(event.event_id,actor.session_id,cid,now)
     else:
         deny(409,"invalid_movement_action")
     return result
@@ -81,6 +79,7 @@ class Scheduling:
         self.repository = control.repository
         self.clock = control.clock
         self.started_at = self.clock()
+        self.next_cleanup = self.started_at
 
     def preview(self, settings):
         start,end,adjustment = next_window(settings,self.clock())
@@ -116,8 +115,8 @@ class Scheduling:
         target = run.settings["return_mm" if leg == "return" else "raise_mm"]
         targets = await q.targets(run.id)
         mapping = await db.warning_device() if targets else None
-        op = Operation(id=uuid4(),run_id=run.id,leg=leg,actor=actor.user_id,
-                       session_id=actor.session_id,device_id=mapping.device_id if mapping else None,target_mm=target)
+        op = Operation(id=uuid4(),run_id=run.id,leg=leg,
+                       session_id=actor.session_id,device_id=mapping.device_id if mapping else None)
         await q.add(op)
         busy = mapping and await db.device_busy(mapping.device_id)
         ready = []
@@ -152,6 +151,11 @@ class Scheduling:
         Accounts.require_manager(actor)
         async with self.repository.transaction() as db:
             q = db.scheduling
+            archived = await q.get(ProcessedRequest, (actor.user_id, "run", key))
+            if archived:
+                if archived.payload != (group or {"schedule_id":str(schedule_id)}):
+                    deny(409,"request_id_conflict")
+                return {"run_id":archived.resource_id,"state":"archived"}
             existing = await q.replay(actor.user_id,key)
             if existing:
                 if existing.schedule_id != schedule_id or (group and existing.settings != group):
@@ -198,6 +202,9 @@ class Scheduling:
         async with self.repository.transaction() as db:
             q = db.scheduling
             now = self.clock()
+            if now >= self.next_cleanup:
+                await q.prune(now)
+                self.next_cleanup = now + timedelta(minutes=5)
             operator = await q.operator(now)
             manager = operator if operator and operator.role == "manager" else None
             for s in await q.due_schedules(now):

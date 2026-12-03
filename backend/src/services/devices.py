@@ -138,16 +138,10 @@ class Devices:
             if action == "delivered":
                 if cmd:
                     await command_receipt(db.commands, cmd, event, now, actor, cid)
-                if actor:
-                    await db.receipt(eid, actor.session_id, cid, now)
                 event.delivered_at = event.delivered_at or now
-                if reminder:
-                    await db.record_reminder_response(reminder.reminder_id, action, event.delivered_at)
             elif not actor and action in (("cancel",) if event.kind == WARNING else ("acknowledge","snooze")):
                 if event.response is None:
                     await db.finish_group(event.group_id, action, now)
-                    if reminder:
-                        await db.record_reminder_response(reminder.reminder_id, action, now)
             else:
                 fail(409, "invalid_action")
             return {"event_id":eid,"result":action}

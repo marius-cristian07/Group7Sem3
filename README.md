@@ -1,5 +1,38 @@
 # SmartOffice · Group 7
 
+## Database refactor review
+
+On this branch the default Compose project is `smartoffice-db-refactor`. Its PostgreSQL
+and simulator data volumes are separate from the original `group7sem3` project.
+The local review copy was initialized from the stopped original database and simulator.
+On a fresh machine the normal setup creates an empty database and seven simulated desks.
+Use the normal launcher with Docker Desktop running. Run only one demo stack on the
+default ports at a time. To return to the original local demo after committing the branch:
+
+```powershell
+docker compose -p smartoffice-db-refactor stop
+git switch main
+.\tools\start-physical.ps1
+```
+
+Revision 008 updates the live desk on every valid observation, saves the most recent 20
+state changes per desk, and retains the latest five distinct simulator errors per desk.
+Intermediate heights during continuous motion and idle minute samples no longer accumulate.
+Error times displayed are first-observed times. Per-desk fault, gap and activity timestamps
+preserve evidence for active commands and cleaning returns after older readings expire.
+Events own reminder delivery and responses. A visible console and a responsive Pico still
+have to acknowledge each movement warning.
+
+The manager sees the latest run plus any unfinished operations. Successful results show
+the requested height, the measured final height and the observation time. Every five minutes
+cleanup checks for superseded terminal work. A one-hour grace period allows delayed
+responses. Pending returns, unresolved failures and uncertain moves keep their evidence.
+Released claims and expired reminder data are removed after dependent work has cleared.
+Compact request IDs survive cleanup so duplicate requests cannot dispatch another move.
+This small replay index grows with requests. Revision 008 discards historical detail;
+rollback uses the original volume or a pre-migration backup.
+
+
 ## Start the MVP on Windows
 
 Install Git, Docker Desktop with Linux containers, and Python 3.11 or later. Open PowerShell in the parent directory and clone the project.

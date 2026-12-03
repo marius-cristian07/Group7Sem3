@@ -20,13 +20,14 @@ class Telemetry:
     anti_collision: Mapped[bool | None]
     activations: Mapped[int | None]
     sit_stand_count: Mapped[int | None]
-    baseline_posture: Mapped[str | None]
-    available: Mapped[bool]
     generation: Mapped[int]
 
 
 class Desk(Telemetry, Base):
     __tablename__ = "desks"
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_fault_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_gap_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     read_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     prior_stationary_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("x", "y", name="uq_desks_grid"),)
@@ -40,8 +41,6 @@ class Desk(Telemetry, Base):
     min_mm: Mapped[int]
     max_mm: Mapped[int]
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_discovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_sample_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source_epoch: Mapped[str]
 
 
@@ -124,14 +123,6 @@ class ConsolePresence(Base):
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-class ConsoleReceipt(Base):
-    __tablename__ = "console_receipts"
-    event_id: Mapped[UUID] = mapped_column(ForeignKey("events.event_id"), primary_key=True)
-    session_id: Mapped[UUID] = mapped_column(primary_key=True)
-    console_id: Mapped[UUID] = mapped_column(primary_key=True)
-    delivered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-
-
 class DeskClaim(Base):
     __tablename__ = "desk_claims"
     __table_args__ = (
@@ -171,10 +162,7 @@ class Reminder(Base):
     claim_id: Mapped[UUID]
     seq: Mapped[int]
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    response: Mapped[str | None]
-    response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
 
 class DeskCommand(Base):
     operation_id: Mapped[UUID | None] = mapped_column(ForeignKey("warning_operations.id"))
@@ -188,7 +176,6 @@ class DeskCommand(Base):
     command_id: Mapped[UUID] = mapped_column(primary_key=True)
     actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"))
     client_request_id: Mapped[UUID]
-    fingerprint: Mapped[str]
     desk_id: Mapped[str] = mapped_column(ForeignKey("desks.desk_id"))
     device_id: Mapped[str | None] = mapped_column(ForeignKey("pico_devices.device_id"))
     claim_id: Mapped[UUID | None] = mapped_column(ForeignKey("desk_claims.claim_id"))
@@ -203,6 +190,7 @@ class DeskCommand(Base):
     cancel_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reserved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observed_mm: Mapped[int | None]
     accepted_mm: Mapped[int | None]
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     pico_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("events.event_id", use_alter=True, name="fk_cmd_pico_event", deferrable=True, initially="DEFERRED"))

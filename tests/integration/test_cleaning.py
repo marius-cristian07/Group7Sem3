@@ -95,16 +95,18 @@ async def test_two_legs_restart_and_intervening_move():
         assert all(d["raise"]["state"]=="completed" for d in (await g.service.runs(g.manager,run))["desks"])
         await g.service.save(g.manager, WINDOW | {"return_mm": 800}, key)
         await g.service.save(g.manager,None,key)
-        g.fleet.rows["third"]=replace(g.fleet.rows["third"],height_mm=1100)
-        await advance(g,1)
-        g.fleet.rows["third"]=replace(g.fleet.rows["third"],height_mm=1150)
-        await advance(g,1)
+        # Evict the raise reading and return to the original height. The durable
+        # last activity timestamp must still disqualify this desk after restart.
+        for n in range(24):
+            height = 1100 if n % 2 == 0 else 1150
+            g.fleet.rows["third"] = replace(g.fleet.rows["third"], height_mm=height)
+            await advance(g,1)
         # A claim and release also supersede a return even with the original height restored.
         async with g.sessions.begin() as s:
             s.add(DeskClaim(claim_id=uuid4(),user_id=g.employee.user_id,desk_id="second",claimed_at=g.clock(),
                             interpretation_started_at=g.clock(),released_at=g.clock()))
         g.service=Scheduling(g.control)
-        await advance(g,42)
+        await advance(g,20)
         await g.service.tick()
         await g.service.tick()
         back=await warn(g,run,"return")

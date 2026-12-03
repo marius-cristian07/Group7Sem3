@@ -74,7 +74,7 @@ def test_one_minute_with_disconnected_mock(tmp_path):
         claim_id = claim.json()["claim_id"]
         def first_event():
             with engine.connect() as conn:
-                return conn.execute(text("""SELECT e.event_id, e.delivered_at, r.seq, r.sent_at, s.started_at
+                return conn.execute(text("""SELECT e.event_id, e.delivered_at, r.seq, e.created_at AS sent_at, s.started_at
                     FROM events e JOIN reminders r USING(reminder_id) JOIN sitting_episodes s USING(episode_id)
                     WHERE r.claim_id=:id"""), {"id":claim_id}).one_or_none()
         initial = wait(first_event, 75)

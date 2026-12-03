@@ -1,11 +1,11 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 import logging
 from uuid import uuid4
 
 from src.integrations.wifi2ble_client import IntegrationError
 from src.repositories.desks import StorageError
+from src.repositories.schedules import ProcessedRequest
 from src.services.accounts import AccountError, Accounts
 from src.services.ergonomics import FRESH_FOR, classify
 
@@ -26,8 +26,8 @@ def recent(stamp, now, limit):
 
 
 def posture(desk, now):
-    if not desk["available"] or desk["continuity"] != "fresh":
-        return desk["continuity"] if desk["continuity"] != "fresh" else "offline"
+    if desk["continuity"] != "fresh":
+        return desk["continuity"]
     if not recent(desk["last_seen_at"], now, FRESH_FOR):
         return "stale"
     return classify(desk, "fresh")
@@ -81,15 +81,19 @@ class DeskControl:
             return await self.create_locked(db, actor, key, target, request_id)
 
     async def create_locked(self, db, actor, key, target, request_id, operation=None, events=None):
-        fingerprint = sha256(f"{key}/{target}".encode()).hexdigest()
         role = await db.actor_lock(actor.user_id)
         cmd = await db.replay(actor.user_id, request_id)
         if cmd:
-            if cmd.fingerprint != fingerprint:
+            if (cmd.desk_id, cmd.target_mm) != (key, target):
                 deny(409, "request_id_conflict")
             return public(cmd)
+        archived = await db.scheduling.get(ProcessedRequest, (actor.user_id, "command", request_id))
+        if archived:
+            if archived.payload != {"desk_id":key,"target_mm":target}:
+                deny(409, "request_id_conflict")
+            return {"command_id":archived.resource_id,"state":"archived","desk_id":key,"target_mm":target}
         if not await db.operator_valid(actor.session_id, self.clock()):
-            deny(409, 'active_user_changed')
+            deny(409, "active_user_changed")
         desk = await db.desk(key)
         if not desk:
             deny(404, "unknown_desk")
@@ -117,7 +121,7 @@ class DeskControl:
         elif not operation and await db.device_busy(device.device_id):
             deny(409, "warning_device_busy")
         cmd = await db.add(dict(command_id=uuid4(), actor_id=actor.user_id, client_request_id=request_id,
-            operation_id=operation.id if operation else None, operator_session=actor.session_id, fingerprint=fingerprint, desk_id=key, device_id=device.device_id if device else None,
+            operation_id=operation.id if operation else None, operator_session=actor.session_id, desk_id=key, device_id=device.device_id if device else None,
             claim_id=claim.claim_id if role != "manager" else None, source="manager" if role == "manager" else "personal",
             generation=desk["generation"], state=state, reason=reason, created_at=now, updated_at=now,
             target_mm=target))
@@ -144,7 +148,8 @@ class DeskControl:
             cmd = await self._authorized(db, actor, key)
             desk = await db.desk(cmd.desk_id)
             return public(cmd) | {"history": [dict(row) for row in await db.history(key)],
-                "observed_mm": desk["height_mm"], "observed_at": desk["last_seen_at"],
+                "observed_mm": cmd.observed_mm if cmd.state == "completed" else desk["height_mm"],
+                "observed_at": cmd.settled_at if cmd.state == "completed" else desk["last_seen_at"],
                 "observed_status": posture(desk, self.clock()),
                 "stable_since":desk["prior_stationary_at"] if cmd.state == "uncertain" else cmd.stable_at,
                 "stable_mm":desk["height_mm"] if cmd.state == "uncertain" and desk["prior_stationary_at"] else cmd.stable_mm}
@@ -200,7 +205,12 @@ class DeskControl:
         status = posture(desk, now)
         if status not in STATIONARY:
             return status
-        if desk["generation"] != cmd.generation or any(classify(r, r["continuity"]) not in STATIONARY for r in samples):
+        changed_during_warning = any(
+            desk.get(field) and desk[field] > cmd.created_at
+            for field in ("last_activity_at", "last_gap_at", "last_fault_at")
+        )
+        if (desk["generation"] != cmd.generation or changed_during_warning or
+                any(classify(r, r["continuity"]) not in STATIONARY for r in samples)):
             return "telemetry_interrupted"
         if not desk["min_mm"] <= cmd.target_mm <= desk["max_mm"]:
             return "target_out_of_range"
@@ -224,6 +234,14 @@ class DeskControl:
     async def _moving(self, db, cmd, desk):
         readings = await db.observations(cmd.desk_id, cmd.reserved_at)
         now = self.clock()
+        if desk.get("last_fault_at") and desk["last_fault_at"] > cmd.reserved_at and not any(
+            classify(r, r["continuity"]) == "error" for r in readings
+        ):
+            await transition(db, cmd, "failed", now, "observed_fault")
+            return
+        if desk.get("last_gap_at") and desk["last_gap_at"] > cmd.reserved_at:
+            await transition(db, cmd, "uncertain", now, "observations_interrupted")
+            return
         for reading in readings:
             status = classify(reading, reading["continuity"])
             if status == "error":
@@ -244,6 +262,7 @@ class DeskControl:
         elif now - cmd.reserved_at > SETTLE_LIMIT:
             await transition(db, cmd, "uncertain", now, "settle_timeout")
         elif status in STATIONARY and desk["read_started_at"] and desk["read_started_at"] > cmd.accepted_at and desk["height_mm"] == cmd.accepted_mm:
+            cmd.observed_mm = desk["height_mm"]
             cmd.settled_at = desk["last_seen_at"]
             await transition(db, cmd, "completed", now, "observed_at_target", observed_mm=desk["height_mm"],
                              observed_at=cmd.settled_at)

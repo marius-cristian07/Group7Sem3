@@ -51,6 +51,7 @@ export default function MovementPanel({desk, manager, token, command, refresh}) 
     {command.failed && <p role="alert">Command status unavailable.</p>}
     {current && <><p role="status">{labels[current.state]} · {current.target_mm} mm
       {current.reason && <> · {current.reason.replaceAll('_',' ')}</>}</p>
+      {current.state === 'completed' && <p>Observed {current.observed_mm ?? 'unknown'} mm / {current.settled_at}</p>}
       {['warning','blocked'].includes(current.state) && (current.state === 'warning' || current.reason === 'receipt_timeout') &&
         <p>Desk device receipt {current.pico_receipt_at ? 'confirmed' : 'missing'}. Visible dashboard receipt {current.dashboard_receipt_at ? 'confirmed' : 'missing'}.</p>}
       {['warning','countdown'].includes(current.state) &&
