@@ -1,5 +1,6 @@
 """Exercise both device identities and console leases on an isolated database."""
 import json
+import os
 import secrets
 import subprocess
 from contextlib import ExitStack
@@ -25,7 +26,8 @@ def test_diagnostic_delivery():
         sign_in(employee,"EMPLOYEE_A")
         desks = [d["desk_id"] for d in manager.get("desks").json()["items"]]
         bindings = []
-        for desk,kind in zip(desks,("physical","mock")):
+        mode = os.environ.get("PICO_MODE", "physical")
+        for desk,kind in zip(desks,(mode, "physical" if mode == "mock" else "mock")):
             cfg = dict(device_id=uuid4().hex, desk_id=desk, kind=kind, token=secrets.token_urlsafe(32))
             bindings.append(cfg)
             admin("provision", data=cfg)
@@ -41,7 +43,8 @@ def test_diagnostic_delivery():
         nudge,warn = ids
         rows = call(a,"events").json()["items"]
         assert [r["event_id"] for r in rows] == [warn["pico"],nudge["pico"]]
-        assert call(b,"events").json()["items"] == []
+        assert call(b,"events").status_code == 403
+        assert call(b,"heartbeat",{}).status_code == 403
         assert employee.get("events").json()["items"] == []
         assert manager.get("events").json()["items"][0]["event_id"] == warn["dashboard"]
         cid = str(uuid4())
@@ -71,6 +74,9 @@ def test_diagnostic_delivery():
             conn.execute(text("update pico_devices set last_seen_at=now()-interval '6 seconds' where device_id=:id"),{"id":a["device_id"]})
             conn.execute(text("update events set expires_at=now() where event_id=:id"),{"id":nudge["pico"]})
         assert not json.loads(admin("status",a["device_id"]))["online"]
+        # A stale selected board never hands its lease to the other kind.
+        assert call(b,"heartbeat",{}).status_code == 403
+        assert not json.loads(admin("status",b["device_id"]))["selected"]
         assert call(a,"response",response).status_code == 409
         with engine.begin() as conn:
             conn.execute(text("delete from pico_devices where device_id in (:a,:b)"),{"a":a["device_id"],"b":b["device_id"]})

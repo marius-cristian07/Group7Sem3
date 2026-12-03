@@ -115,7 +115,7 @@ class Scheduling:
         now = self.clock()
         target = run.settings["return_mm" if leg == "return" else "raise_mm"]
         targets = await q.targets(run.id)
-        mapping = await db.device(targets[0].desk_id) if targets else None
+        mapping = await db.warning_device() if targets else None
         op = Operation(id=uuid4(),run_id=run.id,leg=leg,actor=actor.user_id,
                        session_id=actor.session_id,device_id=mapping.device_id if mapping else None,target_mm=target)
         await q.add(op)

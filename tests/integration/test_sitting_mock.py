@@ -83,7 +83,16 @@ def test_one_minute_with_disconnected_mock(tmp_path):
         desk_url = "desks/" + key
         assert browser.get(desk_url).json()["sitting"]["reminder"] == "pending"
         assert other.get(desk_url).json()["sitting"] is None
+        # The other employee was the most recent login. Sharing the Pico must
+        # not let them acknowledge the first employee's sitting reminder.
         device = connect()
+        wait(online, 10)
+        endpoint = "pico/" + binding["device_id"]
+        headers = {"Authorization": "Bearer " + binding["token"]}
+        assert browser.get(endpoint + "/events", headers=headers).json()["items"] == []
+        assert browser.post(endpoint + "/response", headers=headers,
+                            json={"event_id":str(initial.event_id),"action":"acknowledge"}).status_code == 409
+        sign_in(browser, "EMPLOYEE_A")
         wait(lambda: first_event().delivered_at, 10)
         assert str(initial.event_id) + " yellow" in output.read_text()
         assert browser.get(desk_url).json()["sitting"]["reminder"] == "delivered"

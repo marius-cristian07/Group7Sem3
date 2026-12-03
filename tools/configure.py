@@ -1,4 +1,5 @@
 """Initialize a fresh clone or fill missing Stage 1 settings in a Stage 0 clone."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ KEY_FILE = ROOT / ".local/api_keys.json"
 ENV_FILE = ROOT / ".env"
 
 
-def configure():
+def configure(pico_mode=None):
     KEY_FILE.parent.mkdir(mode=0o700, exist_ok=True)
     env = ENV_FILE.read_text(encoding="utf-8") if ENV_FILE.exists() else ""
     template = (ROOT / ".env.example").read_text(encoding="utf-8")
@@ -41,6 +42,8 @@ def configure():
             result = result.rstrip("\n") + ("\n" if result else "") + f"{name}={value}\n"
         elif not existing[name].strip():
             result = re.sub(rf"^{name}=[ \t]*$", lambda _: f"{name}={value}", result, flags=re.MULTILINE)
+    if pico_mode:
+        result = re.sub(r'^PICO_MODE=.*$', 'PICO_MODE=' + pico_mode, result, flags=re.MULTILINE)
     if result != env:
         with tempfile.NamedTemporaryFile(mode="w", dir=KEY_FILE.parent, encoding="utf-8", delete=False) as file:
             file.write(result)
@@ -49,4 +52,6 @@ def configure():
 
 
 if __name__ == "__main__":
-    configure()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pico-mode', choices=('mock', 'physical'), help='Select the single shared warning device')
+    configure(parser.parse_args().pico_mode)

@@ -130,7 +130,7 @@ def run(scratch):
             {"type": "bind", "source": str(keys), "target": "/opt/wifi2ble/config/api_keys.json", "read_only": True}
         ]}}}))
     project = "fleet-gate-" + uuid.uuid4().hex
-    env = dict(os.environ, BACKEND_PORT="127.0.0.1:0", FRONTEND_PORT="127.0.0.1:0",
+    env = dict(os.environ, PICO_MODE="mock", BACKEND_PORT="127.0.0.1:0", FRONTEND_PORT="127.0.0.1:0",
                DEMO_MANAGER_EMAIL="manager@gate.test", DEMO_MANAGER_PASSWORD=secrets.token_urlsafe(24),
                DEMO_EMPLOYEE_A_EMAIL="employee@gate.test", DEMO_EMPLOYEE_A_PASSWORD=secrets.token_urlsafe(24),
                SIMULATOR_API_KEY=key, SIMULATOR_EPOCH="initial")

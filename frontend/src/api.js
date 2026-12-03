@@ -8,7 +8,8 @@ export async function api(path, { method = 'GET', body, token, signal } = {}) {
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith('auth/')) window.dispatchEvent(new Event('session-expired'))
     const error = await response.json().catch(() => ({}))
-    throw Object.assign(new Error(error.error?.message || 'The request could not be completed.'), { status: response.status })
+    throw Object.assign(new Error(error.error?.message || 'The request could not be completed.'),
+      { status: response.status, code: error.error?.code })
   }
   return response.status === 204 ? null : response.json()
 }

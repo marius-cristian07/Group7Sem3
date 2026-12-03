@@ -4,8 +4,8 @@ from sqlalchemy import and_, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.repositories.device_routing import movement_device
-from src.repositories.models import Desk, DeskClaim, DeskError, DeskReading, User, SittingEpisode, Reminder, DeskCommand, PicoDevice
+from src.repositories.device_routing import shared_device
+from src.repositories.models import Desk, DeskClaim, DeskError, DeskReading, User, SittingEpisode, Reminder, DeskCommand
 from src.repositories.reminders import ReminderQueries
 
 
@@ -87,9 +87,12 @@ class DeskRepository:
         latest = (select(Reminder.seq, Reminder.response, Reminder.delivered_at)
                   .where(Reminder.episode_id == SittingEpisode.episode_id)
                   .order_by(Reminder.seq.desc()).limit(1).lateral())
-        return (select(Desk.__table__, movement_device(Desk.desk_id).with_only_columns(PicoDevice.kind).correlate(Desk).scalar_subquery().label("warning_device"), DeskClaim.user_id.label("claimant"), User.sit_mm, User.stand_mm,
+        device = shared_device().subquery()
+        return (select(Desk.__table__, device.c.kind.label("warning_device"), device.c.last_seen_at.label("device_seen_at"),
+                       DeskClaim.user_id.label("claimant"), User.sit_mm, User.stand_mm,
                        has_claim.label("viewer_has_claim"), SittingEpisode.started_at, latest.c.seq,
                        latest.c.response, latest.c.delivered_at, latest_command.label("latest_command_id"))
+                .select_from(Desk).outerjoin(device, true())
                 .outerjoin(DeskClaim, active_claim)
                 .outerjoin(User, DeskClaim.user_id == User.user_id)
                 .outerjoin(SittingEpisode, and_(SittingEpisode.claim_id == DeskClaim.claim_id,

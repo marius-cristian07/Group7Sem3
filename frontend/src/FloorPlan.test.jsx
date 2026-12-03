@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import FloorPlan from './FloorPlan'
 import { Dashboard, DeskDetail } from './App'
 import * as api from './api'
+import GroupMovement from './GroupMovement'
 
 const data = { desk_id: 'a', name: 'Desk A', status: 'stale', x: 2, y: 1, zone: 'Office',
   height_mm: 744, last_seen_at: '2026-12-02T18:42:32Z', source_status: 'Normal' }
@@ -122,4 +123,14 @@ it('submits exactly the checked floor desks and supports selecting and clearing 
   expect([...boxes].every(box => box.checked)).toBe(true)
   act(() => all.click())
   expect(panel.querySelector('button').disabled).toBe(true)
+})
+
+it('explains how to restore movement authority after another login', async () => {
+  vi.spyOn(api, 'api').mockRejectedValue(Object.assign(new Error('Active user changed'),
+    {status: 409, code: 'active_user_changed'}))
+  await act(async () => root.render(<GroupMovement desks={[data]} groupIds={['a']}
+    setGroupIds={vi.fn()} token="csrf" onRun={vi.fn()} />))
+  await act(async () => host.querySelector('form').dispatchEvent(new Event('submit',
+    {bubbles: true, cancelable: true})))
+  expect(host.querySelector('[role="alert"]').textContent).toContain('Sign out and sign in again')
 })

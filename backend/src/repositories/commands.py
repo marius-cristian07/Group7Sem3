@@ -5,7 +5,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.repositories.desks import StorageError
 from src.repositories.schedules import serialize, current_operator, SchedulingQueries
-from src.repositories.device_routing import movement_device
+from src.repositories.device_routing import shared_device
 from src.repositories.models import (CommandTransition, ConsolePresence, Desk, DeskClaim, DeskCommand,
                                      DeskReading, Event, LoginSession, PicoDevice, User)
 
@@ -63,8 +63,8 @@ class CommandQueries:
         return await self.session.scalar(select(DeskClaim).where(
             DeskClaim.desk_id == key, DeskClaim.released_at.is_(None)))
 
-    async def device(self, key):
-        return await self.session.scalar(movement_device(key).with_for_update())
+    async def warning_device(self):
+        return await self.session.scalar(shared_device().with_for_update())
 
     async def device_busy(self, device_id):
         return await self.session.scalar(select(DeskCommand.command_id).where(

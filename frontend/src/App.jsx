@@ -95,6 +95,9 @@ export function Dashboard({ session, onLogout }) {
         <div className="page-title"><h1>Office floor plan</h1>
           <span role="status" className={'signal ' + (degraded ? 'warning' : online ? 'online' : '')}>{status}</span>
         </div>
+        {desk && <p aria-label="Warning device">{desk.warning_device
+          ? (desk.warning_device === 'mock' ? 'Simulated Pico' : 'Physical USB Pico') + (floor.failed || !desk.warning_device_online ? ' offline' : ' online')
+          : 'No warning device configured'}</p>}
         {desks.filter(d => d.claimed_by_me).map(d => <section key={d.desk_id} aria-label="Sitting timer">
           <strong>Time at sitting height while claimed</strong>{' · '}
           {d.sitting ? Math.floor(d.sitting.seconds / 60) + ' min ' + (d.sitting.seconds % 60) + ' s' : 'No active sitting episode'}

@@ -102,7 +102,7 @@ class DeskControl:
             deny(422, "target_out_of_range")
         if await db.active_ids(key):
             deny(409, "desk_has_active_command")
-        device = await db.device(key)
+        device = await db.warning_device()
         now = self.clock()
         status = posture(desk, now)
         state, reason = "warning", None
@@ -185,7 +185,7 @@ class DeskControl:
     async def _interlock(self, db, cmd, desk):
         if not await db.operator_valid(cmd.operator_session, self.clock()):
             return "active_user_changed"
-        device = await db.device(cmd.desk_id)
+        device = await db.warning_device()
         if cmd.operation_id:
             invalid = await db.operation_interruption(cmd, self.clock())
             if invalid:

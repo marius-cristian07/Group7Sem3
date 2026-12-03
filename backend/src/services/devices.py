@@ -30,6 +30,10 @@ class Devices:
             fail(422, "invalid_configuration")
         digest = sha256(token.encode()).hexdigest()
         async with self.repository.transaction() as db:
+            await db.lock_delivery()
+            existing = await db.device_of_kind(kind)
+            if existing and existing.device_id != device_id:
+                fail(409, "binding_conflict")
             await db.provision(dict(device_id=device_id, desk_id=desk, kind=kind, token_hash=digest))
             row = await db.device(device_id)
             if not row or (row.desk_id,row.kind,row.token_hash) != (desk,kind,digest):
@@ -40,6 +44,9 @@ class Devices:
             row = await db.device(device_id)
             if not row or not token or not compare_digest(row.token_hash, sha256(token.encode()).hexdigest()):
                 fail(401, "invalid_device_credentials")
+            selected = await db.selected_device()
+            if selected is None or selected.device_id != device_id:
+                fail(403, "inactive_device")
             return row.desk_id
 
     async def heartbeat(self, device_id):
@@ -53,8 +60,9 @@ class Devices:
             device = await db.device(device_id)
             if not device:
                 fail(404, "unknown_device")
-            return {"kind":device.kind, "desk_id":device.desk_id,"last_seen_at":device.last_seen_at,
-                    "online":bool(device.last_seen_at and device.last_seen_at + LEASE > self.clock())}
+            selected = await db.selected_device()
+            return {"selected":device == selected, "kind":device.kind, "desk_id":device.desk_id,"last_seen_at":device.last_seen_at,
+                    "online":bool(device == selected and device.last_seen_at and device.last_seen_at + LEASE > self.clock())}
 
     async def issue_diagnostic(self, desk, kind, seconds):
         if kind not in (WARNING, NUDGE) or not 1 <= seconds <= 3600:
@@ -108,11 +116,13 @@ class Devices:
                 if cmd:
                     matches = cmd.device_id == device_id
                 elif device_id is not None:
-                    destination = await db.commands.device(event.desk_id)
+                    destination = await db.commands.warning_device()
                     matches = destination is not None and destination.device_id == device_id
                 if event.audience != "pico" or not matches:
                     fail(403, "wrong_audience")
             now = self.clock()
+            if reminder and device_id and not await db.operator_owns_reminder(reminder.reminder_id, now):
+                fail(409, "active_user_changed")
             if cmd and not actor and action == "cancel":
                 await cancel_locked(db.commands, cmd, now, "device_cancel")
                 event.response, event.response_at = "cancel", event.response_at or now

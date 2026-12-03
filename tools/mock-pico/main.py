@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 
 def run(config):
+    if config.get("kind") != "mock":
+        raise ValueError("Provision a mock profile to run the simulated Pico")
     origin = urlsplit(config["backend_url"])
     path = "/api/pico/" + config["device_id"]
     def request(endpoint, body=None):
@@ -50,14 +52,14 @@ def run(config):
                 if pending:
                     status, result = request("/response", pending)
                     if status not in (200,409): raise OSError("response unavailable")
-                    print("response",pending["event_id"],status,flush=True)
+                    print("response",pending["event_id"],pending["action"],status,flush=True)
                     pending = None
                 status, snapshot = request("/events?first=true")
                 if status != 200: raise OSError("snapshot unavailable")
                 event = next(iter(snapshot["items"]),None)
-                if event != None and now + event["ttl_ms"]/1000 <= time.monotonic(): event = None
+                if event is not None and now + event["ttl_ms"]/1000 <= time.monotonic(): event = None
                 if event and (not current or current["event_id"] != event["event_id"]):
-                    print(event["event_id"], "red flash + buzzer" if event["kind"] in ("diagnostic_warning", "movement_warning") else "yellow",flush=True)
+                    print(event["event_id"], "red flash + buzzer" if event["kind"] in ("diagnostic_warning", "movement_warning") else "yellow", "operation", event.get("operation_id") or "-",flush=True)
                 if current and not event: print("idle",flush=True)
                 current = event
                 if event:

@@ -1,5 +1,98 @@
 # SmartOffice · Group 7
 
+## Start the MVP on Windows
+
+Install Git, Docker Desktop with Linux containers, and Python 3.11 or later. Open PowerShell in the parent directory and clone the project.
+
+~~~powershell
+git clone https://github.com/marius-cristian07/Group7Sem3.git
+cd Group7Sem3
+~~~
+
+**Software demonstration with the simulated Pico.** On the first run, execute the following from the repository root. Configuration generates per-checkout passwords, simulator credentials and a session secret. Keep `.env` and `.local/` private. Read the manager or employee email and password from your own `.env`. The backend upgrades PostgreSQL at startup. Seeding the three accounts is repeatable.
+
+~~~powershell
+python tools/configure.py --pico-mode mock
+docker compose up -d --build --wait database simulator backend frontend
+docker compose exec -T backend alembic current
+docker compose exec -T backend python seed_demo.py
+python tools/provision_device.py mock mockunit ee:62:5b:b8:73:1d http://backend:8000
+docker compose --profile mock up -d mock-pico
+~~~
+
+Open http://localhost:5173. Allow the initial discovery and device heartbeat to finish. Both roles should see seven desks and **Simulated Pico online**. In another terminal run `docker compose attach mock-pico`. During a red warning enter `short` to cancel. During yellow enter `short` to acknowledge or `long` to snooze. Each response carries the original event ID. Detach with Ctrl-P then Ctrl-Q. On later starts use `docker compose --profile mock up -d --wait`.
+
+**Physical demonstration with the shared USB Pico.** Stop a running mock with `docker compose --profile mock stop mock-pico`. Execute the following commands. For a fresh kit, follow the SDK build, flash and COM-port steps in **Run the current physical setup on Windows** below. Use the same public device ID when rebuilding the firmware. A previously flashed matching board only needs its own USB data cable and the host bridge.
+
+~~~powershell
+python tools/configure.py --pico-mode physical
+docker compose up -d --build --wait database simulator backend frontend
+docker compose exec -T backend python seed_demo.py
+python tools/provision_device.py physical picobricks cd:fb:1a:53:fb:e6 http://localhost:8000
+python -m venv .local/usb-venv
+& .local/usb-venv/Scripts/python.exe -m pip install pyserial==3.5
+# On a new board, build and flash the firmware as described below before starting the bridge.
+& .local/usb-venv/Scripts/python.exe tools/usb_bridge.py
+~~~
+
+On later physical starts run `docker compose up -d --wait`, then run the last bridge command in a terminal and leave it open. Check **Physical USB Pico online** in the dashboard. A board heartbeat requires a fresh serial response. Unplugging expires the six-second lease. Each backend accepts only its configured device kind. The two example binding IDs use separate registration desks and either selected device covers the whole office. Switch modes while idle, stop the old client, rerun configuration and recreate the backend with the startup commands above. Remove any shell-level PICO_MODE override when using the saved setting.
+
+**Stop and restart.** Stop the bridge with Ctrl-C. Use `docker compose --profile mock stop` to retain the simulator container as well as the PostgreSQL volume. Run the normal start command for the chosen mode to resume. **Disposable reset only.** Running `docker compose --profile mock down --volumes` deletes the selected project's database and simulator container. Use a uniquely named test project and check `docker compose ls` before resetting. To rehearse setup beside an existing demo, use a separate checkout and set these in its PowerShell session **before** the software startup commands.
+
+~~~powershell
+$env:COMPOSE_PROJECT_NAME = 'smartoffice-acceptance'
+$env:FRONTEND_PORT = '127.0.0.1:15173'
+$env:BACKEND_PORT = '127.0.0.1:18000'
+~~~
+
+Open http://localhost:15173 for that rehearsal. For the disposable CI suite, run the Stage 2 verification commands below on a fresh mock-mode test database **before provisioning any demo device**. The suite registers its own identities. The browser gates create additional isolated Compose projects. Run both `tests/integration/fleet_gate.py` and `tests/integration/cleaning_browser_gate.py` with the documented Playwright Python environment.
+
+**Short demonstration.** Sign in as an employee, claim a seated desk, save a one-minute sitting limit and observe the yellow reminder. Acknowledge it and restore the original preferences. Request a different height for the claimed desk and watch both receipts and the ten-second countdown. Sign in as manager, check one desk, then several, then use **Select all desks**. Cancel a group warning and inspect each target. Save a disabled one-minute cleaning window and choose **Run now**. Observe the fresh return warning and each eligible desk's settled result. Use the physical section below for USB and button checks.
+
+## Stage 8 acceptance and handover · 3 December 2026
+
+The Stage 7 checkpoint is `3ed8149`. Its review matched the recorded 37-test PostgreSQL/integration run, two-leg restart trace and physical cancellations to the Stage 7 implementation. The hosted job for the ten-second window and manager selection passed on `c529e38`. [GitHub Actions run 47133542909](https://github.com/marius-cristian07/Group7Sem3/actions/runs/47133542909)
+
+### Proposal requirement coverage
+
+- **Read desk data, store it and show every desk.** The WiFi2BLE adapter reads discovery, configuration, state, usage and errors. The monitor saves readings in PostgreSQL and React displays seven desks at their persisted grid positions. `test_slice.py` compares the original API, database, backend and frontend proxy. The final Chrome fleet gate measured ten source-to-render updates in 0.522–0.752 seconds, retained five disappeared desks, displayed stale observations during outage and recovered with the original placement. Authenticated reading history remains available by API. The team chose to omit reading history from the dashboard.
+- **Detect errors and show the manager.** Active fault flags inhibit movement. Managers can inspect dated error history. Chrome recovered from a collision with ten historical errors preserved on replay. The command suite also exercised collision after dispatch, missing telemetry, ambiguous PUTs, manager reconciliation and process death after reservation.
+- **Two roles, desk claims and saved heights.** Argon2id login, signed sessions, CSRF, DB ownership constraints and personal preferences are covered by `test_identity.py`. Chrome exercised login, session restoration, claim, release, saving preferences, employee movement and logout. The employee's authenticated group POST returned 403. The manager selected one, several and all desks. Only the manager had desk checkboxes and Select all. Vitest checked empty selection, clearing all and the exact submitted ID set.
+- **Determine posture, time continuous sitting and flash a yellow reminder.** The service uses fresh stationary telemetry and the claimant's height preferences. The controllable-clock suite exercised resets, repeat delivery, acknowledgement, ten-minute snooze and restart. The shared board shows the active operator's reminders. Its USB firmware flashes the GP6 pixel for half a second on and half a second off. See the real reminder IDs below.
+- **Timed cleaning and return to sitting.** Scheduled occurrences and their target commands persist in PostgreSQL. `test_cleaning.py` covered duplicate ticks, missed or overdue legs, partial success, intervening desk/claim changes, overlapping warnings and operator changes. The manager's Chrome Run now test completed seven raises, restarted the backend, then completed seven eligible returns using a new warning pair. It recorded 14 simulator PUTs. Earliest dispatches were 10.236 and 10.388 seconds after the later receipt.
+- **Visible and audible warnings with cancellation.** The dashboard and selected device acknowledge distinct events for the same operation. The later receipt starts the ten-second window. The command tests exercised missing receipts, hidden console, USB lease loss, stale data and cancellation racing dispatch. An ambiguous write remains inhibited for review. The manager's one-desk group request to a desk other than the mock's registration desk was cancelled with a simulated short press and zero PUTs. The hardware evidence follows.
+
+React, USB firmware/bridge and mock are presentation clients. FastAPI validates requests and resolves identities. Monitoring, ownership, reminders, scheduling and command services make business decisions. Repositories own SQL and transactions; the vendor adapter performs the single upstream movement PUT. Inspection found no SQL construction or vendor calls in the API routes and no vendor endpoint in React. The Pico exchange uses the original event ID even when several desk commands share it. This coverage assumes one active operator and seven **simulated** desks. A real office with concurrently occupied desks would need different warning coverage.
+
+### Physical acceptance on the PicoBricks Pico W
+
+- The release SDK build produced a 73,216-byte `smartoffice.uf2`. OpenOCD verified the flashed image via SWD. The host bridge received fresh CDC challenges on the Pico's own USB connection. The operator saw flashing yellow and confirmed flashing red with audible pulses.
+- Sitting event `97cce34e-a50b-437e-909b-ef1ce366c118` was delivered at episode second 60 and acknowledged by a quick tap. A second one-minute event, `c3bba5c7-6528-41ae-b8c9-2f453c758e0c`, recorded snooze after a long press. Each exercise restored and re-read the original 720/1150 mm preferences and 45-minute threshold.
+- Unplugging with the bridge running produced an offline observation 6.37 seconds after the last heartbeat. Yellow resumed after replug. The original diagnostic event `e67e3dd1-5c1a-4018-be47-5f6adfada7f2` retained its delivery and received the long-press response.
+- Employee command `abf3d697-dcd3-4c58-8d23-359301e18caf` received its dashboard warning at 15:30:47.901629 UTC and Pico warning at 15:30:48.284472. Cancellation closed at 15:30:58.284472, dispatch was reserved at 15:30:58.406000, and a fresh observation confirmed 812 mm at 15:31:00.490165. A separate warned command restored 800 mm. A manager selected two desks, moved both from 1200 to 1212 mm on one Pico warning, and restored both through a new warned operation.
+- On the final seven-desk cancellation, run `39908f07-3c52-4adb-ad0d-ef3f0e0d8150` created operation `06c62967-061b-426c-ac16-76d2d90a14ae`. For example, command `6039104f-6469-4d3f-b195-8ef954439c8d` shared Pico event `34fbf608-0ad8-4383-b1b8-35e30615cab8` and dashboard event `37f8479f-26be-4488-9c63-5cda5da3e4ce`. The later receipt was 15:37:57.905558 UTC. GP10 cancelled at 15:37:59.410412, ahead of the 15:38:07.905558 deadline. All seven recorded `device_cancel`. The simulator log delta was zero PUTs.
+- Cleaning run `9b0f9f4d-e1e7-4acf-b8b4-c2b9244ffae0` issued physical warning `324509ba-3784-48b5-bf79-bcb98a20f718` to raise and fresh warning `da2a40fc-bd79-4b8f-8a2f-f68c8461737a` to return. The one desk below 1200 mm rose and returned to 800 mm. The six already at 1200 mm stayed there. The walkthrough compared all seven final heights with their starting values. The demo retains this history and the disabled schedule used for Run now.
+
+### Repeating the handover
+
+**Clean local setup passed.** A fresh local Git clone of the checkpoint received the review candidate's changes. Configuration generated new credentials there. The `smartoffice-acceptance` Compose project used its own volumes and loopback ports 15173/18000. It started at revision 007, seeded the three accounts, discovered seven desks and showed the authenticated shared mock online. The walkthrough completed the employee and manager journeys, seven raises and seven returns. Stopping and restarting the project preserved the setup and the walkthrough passed again. The original demonstration database and simulator were kept separate.
+
+Through `docker compose attach mock-pico`, a short press acknowledged event `6f8e3b6a-f873-4488-90bd-1bbb667e7023` on a different desk from the mock's registration. After selecting physical mode in that isolated project, the still-running mock's authenticated heartbeat received HTTP 403. The selected physical device stayed offline until hardware evidence would be available.
+
+**Local software checks passed.** The GitHub Actions command set ran against another disposable project. Results were 8 USB bridge tests, 27 backend tests, 37 database/API integration tests in 238.43 seconds, 10 Vitest tests and a successful production Vite build. Alembic reported `007 (head)` and no drift. Fresh migration and incremental upgrades with populated earlier revisions preserved readings, users, active claims, device events, reminders and commands. This stage added no schema migration. The Stage 0 HTTP doctest exercised the teacher simulator in clean and restored modes; the measured target settled in 3.22 seconds. The fleet, restart/cleaning and operator Playwright gates ran separately. The desktop used Docker Compose 5.4.0, Python 3.13.7, PostgreSQL 17.9, Node 22.16.0 and Playwright's Chrome driver.
+
+**Sign-off pending.** Stage 8 has local software and physical results. Its hosted workflow awaits a published revision. A teammate still needs to clone that revision on another computer, follow the startup and verification steps, and record their OS, revision, device mode and results. An independent reviewer should trace one of the command IDs above through both receipts, its deadline, disposition and telemetry or zero-PUT result, then record their name and conclusion. Advanced reports, maintenance flagging and physical LINAK desk validation are outside this MVP.
+
+Use the configured checkout, Google Chrome and the browser environment below. The operator walkthrough drives real UI controls and writes to the simulator. Use a disposable seeded office for a teammate rehearsal. It moves the claimed desk and a selected pair out and back, runs a disabled cleaning schedule and checks the original heights at the end.
+
+~~~powershell
+python -m venv .local/browser-venv
+& .local/browser-venv/Scripts/python.exe -m pip install playwright==1.56.0
+& .local/browser-venv/Scripts/python.exe tests/integration/handover_browser_gate.py --mode mock --port 15173
+~~~
+
+For the default demo URL use port 5173. For the connected kit use `--mode physical --port 5173`, let movement warnings finish, then use `physical_group_gate.py` separately to test GP10 cancellation. For a firmware rebuild, the Windows build script expects the Raspberry Pi Pico SDK tools under `%USERPROFILE%\.pico-sdk`: SDK 2.3.1, Arm toolchain 15_2_Rel1, CMake 4.3.4, Ninja 1.13.2 and picotool 2.3.1. The SWD flashing command below uses OpenOCD 0.12.0+dev. A flashed matching board needs only pyserial 3.5 on the host.
+
 ## Stage 7 group movement and scheduled cleaning
 
 Open the [local dashboard](http://localhost:5173) and sign in as the manager. Check the desks on the floor plan or use **Select all desks** under **Group movement**, enter a target in millimetres and select **Request group movement**. Under **Cleaning schedules**, choose the weekdays, Copenhagen start and end times, raise height and return height. Review the resolved times and select **Save schedule**. **Run now** starts the saved configuration immediately and uses the configured wall-clock duration for the return. Editing or disabling a schedule affects future starts. **Operation results** keeps the original run and each desk's raise and return outcome.
@@ -32,11 +125,11 @@ All 27 backend unit tests, 37 integration tests, nine React tests and eight USB 
 - Restart testing exposed a false return exclusion when a polling gap contained a stale marker. The regression now checks the simulator counters at the settled raise and after recovery. In a separate run with the mock disconnected at return time, all seven returns were blocked before dispatch.
 - The populated 006-to-007 migration preserved historical data. Alembic reported head 007 and no drift. Making a Stage 7 table unavailable and stopping PostgreSQL each produced liveness 200 and readiness 503. Both checks returned 200 after recovery.
 - Chrome verified the manager's zone schedule, Run now and all-desk action, individual employee movement, outage, disappearance, collision recovery and persisted data after restart. Ten source-to-render updates took 0.221 to 1.286 seconds. The Stage 0 HTTP doctest settled in 2.32 seconds. Both isolated simulator profiles exited 0 with the expected settings. The original fixture checksum matched.
-- The last confirmed hosted pass was for `ea9441b`. Hosted CI for the local checkpoint and Stage 7 is pending, as is independent team review. Group USB loss was tested by withholding device evidence. The Stage 6 hardware record below covers an actual cable disconnection. The physical button result above and the two-leg mock result are separate observations.
+- The [hosted Stage 7 suite](https://github.com/marius-cristian07/Group7Sem3/actions/runs/47133542909) passed on `c529e38` with the ten-second window and manager desk selection. Independent team review is pending. Group USB loss was tested by withholding device evidence. The Stage 6 hardware record below covers an actual cable disconnection. The physical button result above and the two-leg mock result are separate observations.
 
 ## Stage 6 · Individual desk movement
 
-An employee can move their actively claimed desk. A manager can select a desk on the floor plan and request a target in whole millimetres within its reported limits. Start the app and USB bridge using the Windows instructions below. Open the dashboard at `http://localhost:5173`, sign in and select the desk. Employees enter a target under **Desk movement**. Managers check the desk under **Group movement** and enter the target there. Keep your dashboard visible until dispatch. An employee can confirm a warning for their own command and active claim. A manager can control any selected desk. The physical Pico handles movement warnings for every desk, one movement at a time. In a mock-only installation movement uses the mock assigned to the desk. Claiming a desk and saving preferences remain separate from requesting movement.
+An employee can move their actively claimed desk. A manager can select a desk on the floor plan and request a target in whole millimetres within its reported limits. Start the app and USB bridge using the Windows instructions below. Open the dashboard at `http://localhost:5173`, sign in and select the desk. Employees enter a target under **Desk movement**. Managers check the desk under **Group movement** and enter the target there. Keep your dashboard visible until dispatch. An employee can confirm a warning for their own command and active claim. A manager can control any selected desk. The physical Pico handles movement warnings for every desk, one movement at a time. In mock mode the selected simulated device provides the same shared warning coverage. Claiming a desk and saving preferences remain separate from requesting movement.
 
 The React dashboard calls `POST /api/desks/{desk_id}/move` with `target_mm` and a UUID `client_request_id`. Replaying the same actor, desk, target and ID returns the existing command. The API layer checks the session and CSRF token. The desk-control service applies permissions, interlocks and state transitions. PostgreSQL repositories lock the command and store its events, receipts and append-only history. Only the WiFi2BLE adapter issues the simulator PUT. An already-settled target produces a recorded no-op.
 
@@ -81,15 +174,9 @@ The backend tracks **time at sitting height while claimed** from compatible fres
 ### Run the current physical setup on Windows
 
 1. In PowerShell, open the repository directory. Connect the Pico W's own micro-USB port to the laptop with a data cable. The SWD Debug Probe can stay attached.
-2. Run the following commands. Provisioning preserves an existing matching device identity and token. It upgrades the old local profile to localhost and adds `serial_port`. For a new installation, use the actual discovered desk ID.
+2. Run the physical startup commands at the top through the pyserial installation, then build the firmware. Provisioning preserves an existing matching device identity and token. It upgrades an old local profile to localhost and adds `serial_port`.
 
 ~~~powershell
-python tools/configure.py
-docker compose up -d --build --wait
-docker compose exec -T backend python seed_demo.py
-python tools/provision_device.py physical picobricks cd:fb:1a:53:fb:e6 http://localhost:8000
-python -m venv .local/usb-venv
-& .local/usb-venv/Scripts/python.exe -m pip install pyserial==3.5
 powershell -ExecutionPolicy Bypass -File embedded/build.ps1
 ~~~
 
@@ -151,7 +238,7 @@ Hosted CI, independent team review and the printed PicoBricks revision are unver
 
 Stage 3 checkpoint `4fac541` includes the revised employee desk names and the dashboard without reading history. Its release review reran 27 backend and five frontend tests. The earlier acceptance record is below.
 
-The original Stage 4 software checkpoint used Wi-Fi firmware. The current physical setup above uses the USB bridge. Provision the mock independently with `python tools/provision_device.py mock mockunit ee:62:5b:b8:73:1d http://backend:8000` and start it with `docker compose --profile mock up -d mock-pico`. Use `docker compose attach mock-pico` for short/long presses. Detach with Ctrl-P then Ctrl-Q. Both device identities have separate credentials and desk bindings.
+The original Stage 4 software checkpoint used Wi-Fi firmware. The current physical setup above uses the USB bridge. In explicitly selected mock mode, provision the mock with `python tools/provision_device.py mock mockunit ee:62:5b:b8:73:1d http://backend:8000` and start it with `docker compose --profile mock up -d mock-pico`. Use `docker compose attach mock-pico` for short/long presses. Detach with Ctrl-P then Ctrl-Q. Both device identities have separate credentials and desk bindings.
 
 **PicoBricks wiring confirmed by the team.** The Pico W drives the active-high red LED on GP7. GP10 uses an internal pull-down with a high pressed level. The buzzer on GP20 uses 1 kHz PWM and zero duty for silence. The single GP6 WS2812 uses RP2040 PIO and RGB (255, 255, 0) for yellow. The supplied OLED is I2C0 on GP4/GP5 at 0x3C. The board revision marking has yet to be recorded.
 

@@ -37,7 +37,7 @@ class Fleet:
 
 @asynccontextmanager
 async def demo():
-    async with gate() as g:
+    async with gate(mode="physical") as g:
         g.fleet=Fleet(g)
         g.monitor.source=g.fleet
         g.control.adapter=g.fleet

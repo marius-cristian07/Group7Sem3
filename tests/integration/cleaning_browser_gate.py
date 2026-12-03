@@ -17,7 +17,7 @@ from fleet_gate import ROOT, wait_for
 
 def main():
     project = "cleaning-gate-" + uuid4().hex
-    env = dict(os.environ, FRONTEND_PORT="127.0.0.1:0", BACKEND_PORT="127.0.0.1:0",
+    env = dict(os.environ, PICO_MODE="mock", FRONTEND_PORT="127.0.0.1:0", BACKEND_PORT="127.0.0.1:0",
                DEMO_MANAGER_EMAIL="manager@cleaning.test", DEMO_MANAGER_PASSWORD=secrets.token_urlsafe(24))
 
     def compose(*args, **kwargs):
@@ -47,8 +47,8 @@ def main():
 
             desks = get("desks")["items"]
             assert len(desks) == 7
-            # This disposable database emulates the single physical routing slot.
-            binding = dict(device_id="emulatedboard", desk_id=desks[0]["desk_id"], kind="physical",
+            # The explicitly selected software board serves all seven desks.
+            binding = dict(device_id="emulatedboard", desk_id=desks[0]["desk_id"], kind="mock",
                            token=secrets.token_urlsafe(32))
             compose("exec", "-T", "backend", "python", "-m", "src.device_admin", "provision",
                     input=json.dumps(binding))
@@ -56,10 +56,26 @@ def main():
             profile.write_text(json.dumps(binding | {"backend_url": base}))
             with (Path(tmp) / "mock.log").open("w") as log:
                 mock = subprocess.Popen([sys.executable, str(ROOT / "tools/mock-pico/main.py"), str(profile)],
-                                        stdin=subprocess.DEVNULL, stdout=log)
+                                        stdin=subprocess.PIPE, stdout=log, text=True)
                 try:
                     wait_for(lambda: json.loads(compose("exec", "-T", "backend", "python", "-m",
                         "src.device_admin", "status", binding["device_id"]))["online"], "mock heartbeat")
+                    page.get_by_text("Simulated Pico online", exact=True).wait_for()
+                    # A manager can use the group UI for one different desk.
+                    chosen = desks[-1]
+                    page.get_by_label("Select " + chosen["name"] + " for group movement").check()
+                    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/group-moves")) as created:
+                        page.get_by_role("button", name="Request group movement").click()
+                    detail = get("cleaning-runs/" + created.value.json()["run_id"])
+                    member, = detail["desks"]
+                    assert member["desk_id"] == chosen["desk_id"] != binding["desk_id"]
+                    path = "commands/" + member["raise"]["command_id"]
+                    wait_for(lambda: get(path)["state"] == "countdown", "both receipts for selected desk")
+                    mock.stdin.write("short\n")
+                    mock.stdin.flush()
+                    wait_for(lambda: get(path)["reason"] == "device_cancel", "mock button cancellation")
+                    assert "method=PUT desk=" not in compose("logs", "simulator")
+                    print("Selected single desk, shared mock button cancelled, zero PUTs", flush=True)
                     panel = page.get_by_role("article", name="Cleaning schedules")
                     panel.get_by_label("Enabled").uncheck()
                     panel.get_by_label("Start (Copenhagen)").fill("01:00")
@@ -108,6 +124,7 @@ def main():
                     assert compose("logs", "simulator").count("method=PUT desk=") == 14
                     print("Two operation-specific warning pairs, 14 simulator PUTs", flush=True)
                 finally:
+                    mock.stdin.close()
                     mock.terminate()
                     mock.wait(timeout=10)
             browser.close()

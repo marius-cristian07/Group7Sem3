@@ -33,7 +33,8 @@ def desk_view(row, now, viewer=None):
     telemetry = {key: value for key, value in row.items()
                  if key not in ("claimant", "viewer_has_claim", "sit_mm", "stand_mm", "started_at",
                                 "seq", "response", "delivered_at", "latest_command_id")}
-    return dict(telemetry, latest_command_id=str(latest) if latest else None, sitting=sitting, continuity=continuity, status=status, active_fault=active_fault(row),
+    seen = telemetry.pop("device_seen_at", None)
+    return dict(telemetry, warning_device_online=bool(seen and now - seen < timedelta(seconds=6)), latest_command_id=str(latest) if latest else None, sitting=sitting, continuity=continuity, status=status, active_fault=active_fault(row),
                 actionable=actionable, claimed_by_me=claimant is not None and claimant == viewer,
                 available_to_claim=bool(row["available"] and actionable and not claimant and not row.get("viewer_has_claim")))
 

@@ -26,7 +26,9 @@ export default function GroupMovement({ desks, groupIds, setGroupIds, token, onR
       onRun(result.run_id)
       setMessage('Request recorded. See operation results below.')
     } catch (error) {
-      setMessage(error.message)
+      setMessage(error.code === 'active_user_changed'
+        ? 'Another sign-in took control of the shared Pico. Sign out and sign in again, then request the movement.'
+        : error.message)
     } finally {
       setBusy(false)
     }
@@ -45,6 +47,6 @@ export default function GroupMovement({ desks, groupIds, setGroupIds, token, onR
         value={height} onChange={e => setHeight(e.target.valueAsNumber || '')} /></label>
       <button disabled={busy || !ids.length}>Request group movement</button>
     </form>
-    {message && <p role="status">{message}</p>}
+    {message && <p role="alert">{message}</p>}
   </article>
 }

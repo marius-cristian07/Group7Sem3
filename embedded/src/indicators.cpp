@@ -35,7 +35,7 @@ void indicate(Output output, uint64_t now, bool restart, Feedback feedback) {
     static uint64_t start = 0;
     if (restart || previous != output) start = now;
     static uint32_t previous_color = 0;
-    uint32_t color = output == Output::yellow ? 0xffff0000u : 0;
+    uint32_t color = output == Output::yellow && (now-start)%1000 < 500 ? 0xffff0000u : 0;
     if (feedback == Feedback::pending) color = 0xffffff00u;  // white
     if (feedback == Feedback::rejected) color = 0x00ffff00u; // magenta (GRB)
     if (previous_color != color) {

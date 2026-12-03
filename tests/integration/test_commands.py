@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 from uuid import uuid4
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -104,7 +105,7 @@ class Gate:
 
 
 @asynccontextmanager
-async def gate():
+async def gate(mode="mock"):
     schema = "movement_" + uuid4().hex
     admin = create_async_engine(database_url())
     engine = create_async_engine(database_url(),connect_args={"options":"-csearch_path="+schema})
@@ -114,8 +115,9 @@ async def gate():
     try:
         async with engine.begin() as c:
             await c.run_sync(Base.metadata.create_all)
-        await g.init()
-        yield g
+        with patch.dict(os.environ, PICO_MODE=mode):
+            await g.init()
+            yield g
     finally:
         await g.http.aclose()
         await engine.dispose()
@@ -355,7 +357,7 @@ async def test_slow_inflight_read_and_settle_timeout():
 
 @pytest.mark.anyio
 async def test_shared_board_routes_only_the_selected_command():
-    async with gate() as g:
+    async with gate(mode="physical") as g:
         home = "00:00:00:00:00:02"
         source = Source()
         source.snapshot = replace(source.seated, desk_id=home)

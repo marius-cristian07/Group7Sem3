@@ -6,11 +6,11 @@ from sqlalchemy import and_, or_, case, func, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.repositories.schedules import Operation, serialize
+from src.repositories.schedules import Operation, Operator, serialize
 from src.repositories.commands import CommandQueries
-from src.repositories.device_routing import movement_device
+from src.repositories.device_routing import shared_device
 from src.repositories.desks import StorageError
-from src.repositories.models import ConsolePresence, ConsoleReceipt, Desk, DeskClaim, DeskCommand, Event, PicoDevice, Reminder
+from src.repositories.models import ConsolePresence, ConsoleReceipt, Desk, DeskClaim, DeskCommand, Event, LoginSession, PicoDevice, Reminder
 
 
 class EventRepository:
@@ -37,6 +37,13 @@ class EventQueries:
 
     async def device(self, device_id):
         return await self.session.get(PicoDevice, device_id)
+
+    async def selected_device(self):
+        return await self.session.scalar(shared_device())
+
+    async def device_of_kind(self, kind):
+        return await self.session.scalar(select(PicoDevice).where(PicoDevice.kind == kind)
+                                         .order_by(PicoDevice.device_id).limit(1))
 
     async def provision(self, values):
         await self.session.execute(insert(PicoDevice).values(**values).on_conflict_do_nothing())
@@ -70,12 +77,22 @@ class EventQueries:
     async def issue(self, values):
         await self.session.execute(insert(Event).values(values))
 
+    def operator_reminders(self, now):
+        return (select(Reminder.reminder_id).join(DeskClaim, DeskClaim.claim_id == Reminder.claim_id)
+                .join(LoginSession, LoginSession.user_id == DeskClaim.user_id)
+                .join(Operator, Operator.session_id == LoginSession.session_id)
+                .where(DeskClaim.released_at.is_(None), LoginSession.expires_at > now))
+
+    async def operator_owns_reminder(self, reminder_id, now):
+        return await self.session.scalar(self.operator_reminders(now).where(Reminder.reminder_id == reminder_id)) is not None
+
     async def active(self, audience, now, desk=None, owner=None, device_id=None):
         stmt = select(Event).where(Event.audience == audience, Event.expires_at > now, Event.response.is_(None))
         if desk is not None:
             local_event = Event.desk_id == desk
             if device_id is not None:
-                destination = movement_device(Event.desk_id).with_only_columns(PicoDevice.device_id).correlate(Event)
+                stmt = stmt.where(or_(Event.reminder_id.is_(None), Event.reminder_id.in_(self.operator_reminders(now))))
+                destination = shared_device().with_only_columns(PicoDevice.device_id).correlate(Event)
                 local_event = destination.scalar_subquery() == device_id
             stmt = stmt.outerjoin(DeskCommand, DeskCommand.command_id == Event.command_id).outerjoin(
                 Operation, Operation.id == Event.operation_id).where(or_(

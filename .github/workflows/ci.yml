@@ -4,6 +4,7 @@ jobs:
   vertical-slice:
     runs-on: ubuntu-latest
     env:
+      PICO_MODE: mock
       COMPOSE_PROJECT_NAME: smartoffice-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
