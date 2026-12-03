@@ -258,7 +258,9 @@ def run(scratch):
             for key in ids:
                 tile(key).get_by_text("stale", exact=True).wait_for()
                 assert tile(key).locator(".tile-height").inner_text() == f"{targets[key]} mm"
-                assert tile(key).locator("time").get_attribute("datetime") == last[key]["last_seen_at"]
+                tile(key).click()
+                detail = page.get_by_role("article", name="Details for " + last[key]["name"], exact=True)
+                assert detail.locator("dl time").get_attribute("datetime") == last[key]["last_seen_at"]
             assert read("/api/health/live")["status"] == "live"
             assert read("/api/health/ready")["status"] == "ready"
             print("Outage: browser reloaded both stale heights and exact observation times", flush=True)

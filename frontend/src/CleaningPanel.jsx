@@ -62,8 +62,8 @@ export default function CleaningPanel({token, setSelected}) {
       <p>{preview ? 'Next window (Copenhagen) '+stamp(preview.start_utc)+' – '+stamp(preview.end_utc)+(preview.adjustment?' · '+preview.adjustment:'') : 'Choose valid weekdays, times and heights.'}</p>
       <button disabled={busy || !preview}>Save schedule</button>
     </form>
-    {editing && <><button disabled={busy} onClick={()=>send('cleaning-runs',{schedule_id:editing},'POST',true)}>Run now</button>
-      <button disabled={busy || !schedules.find(s=>s.schedule_id===editing)?.active} onClick={()=>send('schedules/'+editing,undefined,'DELETE')}>Disable schedule</button></>}
+    {editing && <div className="schedule-actions"><button disabled={busy} onClick={()=>send('cleaning-runs',{schedule_id:editing},'POST',true)}>Run now</button>
+      <button className="secondary" disabled={busy || !schedules.find(s=>s.schedule_id===editing)?.active} onClick={()=>send('schedules/'+editing,undefined,'DELETE')}>Disable schedule</button></div>}
     {error && <p role="alert">{error}</p>}
   </article>
 }

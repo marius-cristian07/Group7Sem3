@@ -37,7 +37,7 @@ export default function MovementPanel({desk, manager, token, command, refresh}) 
   }
   if (manager && current?.state !== 'uncertain') return null
   const heading = manager ? 'Movement review' : 'Desk movement'
-  return <section aria-label={heading}><h3>{heading}</h3>
+  return <section className="movement" aria-label={heading}><h3>{heading}</h3>
     {!manager && <>
       <p>{desk.warning_device === 'physical' ? 'Physical Pico warning. Tap its button to cancel during the countdown.'
         : desk.warning_device === 'mock' ? 'Simulated Pico warning. Use the dashboard to cancel this desk.'
@@ -54,7 +54,7 @@ export default function MovementPanel({desk, manager, token, command, refresh}) 
       {['warning','blocked'].includes(current.state) && (current.state === 'warning' || current.reason === 'receipt_timeout') &&
         <p>Desk device receipt {current.pico_receipt_at ? 'confirmed' : 'missing'}. Visible dashboard receipt {current.dashboard_receipt_at ? 'confirmed' : 'missing'}.</p>}
       {['warning','countdown'].includes(current.state) &&
-        <button disabled={busy} onClick={() => submit('cancel')}>Cancel requested movement</button>}
+        <button className="cancel" disabled={busy} onClick={() => submit('cancel')}>Cancel requested movement</button>}
       {current.state === 'uncertain' && manager && <>
         <p>First stable observation: {current.stable_mm ?? '—'} mm at {current.stable_since || '—'}.
           Latest: {current.observed_mm ?? '—'} mm at {current.observed_at || '—'} ({current.observed_status}).</p>

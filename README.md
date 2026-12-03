@@ -1,5 +1,17 @@
 # SmartOffice · Group 7
 
+## Run the automated CI checks on Windows
+
+Start Docker Desktop with Linux containers and open PowerShell in the repository root. With Python 3.11 or later installed, run:
+
+~~~powershell
+powershell -ExecutionPolicy Bypass -File .\tools\test-all.ps1
+~~~
+
+This tests your current files, including uncommitted changes. It creates any missing local configuration and USB test dependencies, then builds a separate mock-mode Compose project with its own simulator, PostgreSQL volume and automatically assigned local ports. You can leave the regular app running.
+
+The command runs the USB bridge, migration, backend and integration checks, then builds and tests the frontend. A successful run removes its test project and prints **PASS: All SmartOffice CI checks passed.** A failure exits with code 1, names the failed check and prints inspection and cleanup commands if test containers were started. Browser walkthroughs, firmware builds and physical Pico observations are separate checks described below.
+
 ## Start the MVP on Windows
 
 Install Git, Docker Desktop with Linux containers, and Python 3.11 or later. Open PowerShell in the parent directory and clone the project.

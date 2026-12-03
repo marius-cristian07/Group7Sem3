@@ -28,7 +28,7 @@ it('uses persisted coordinates, labels retained telemetry and selects by identit
   expect(tile.style.gridRow).toBe('2')
   expect(tile.textContent).toContain('stale')
   expect(tile.textContent).toContain('744 mm')
-  expect(tile.querySelector('time').dateTime).toBe(data.last_seen_at)
+  expect(tile.querySelector('time')).toBeNull()
   act(() => tile.click())
   expect(select).toHaveBeenCalledWith('a')
 })
@@ -36,8 +36,28 @@ it('uses persisted coordinates, labels retained telemetry and selects by identit
 it('renders never-observed desks without inventing a time or height', () => {
   act(() => root.render(<FloorPlan desks={[{...data, height_mm:null, last_seen_at:null, status:'unknown'}]} />))
   expect(host.textContent).toContain('— mm')
-  expect(host.textContent).toContain('Awaiting observation')
+  expect(host.textContent).toContain('unknown')
   expect(host.querySelector('time')).toBeNull()
+})
+
+it.each(['employee', 'manager'])('shows claim ownership on every card before selection for a %s', async role => {
+  const desks = [
+    {...data, desk_id:'mine', claimed:true, claimed_by_me:true},
+    {...data, desk_id:'theirs', claimed:true, claimed_by_me:false},
+    {...data, desk_id:'free', claimed:false, claimed_by_me:false},
+  ].map((desk, x) => ({...desk, x, available_to_claim:false}))
+  vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:desks, monitoring:'online'})
+  vi.spyOn(api, 'fetchErrors').mockResolvedValue([])
+  vi.spyOn(api, 'api').mockResolvedValue({items:[]})
+  await act(async () => root.render(<Dashboard session={{role}} />))
+  const cards = [...host.querySelectorAll('.desk-tile')]
+  expect(cards.map(card => card.lastElementChild.textContent)).toEqual([
+    'Claimed by you', 'Claimed by someone else', 'Unclaimed',
+  ])
+  for (const card of cards) {
+    expect(card.textContent).not.toContain('Office')
+    expect(card.querySelector('time')).toBeNull()
+  }
 })
 
 it('cancels the old detail request and ignores its late response after selection', async () => {

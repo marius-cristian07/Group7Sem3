@@ -48,6 +48,18 @@ async def test_unusable_observation_prevents_claim(ownership, changes):
     queries.add_claim.assert_not_awaited()
 
 
+def test_desk_claim_status_is_independent_of_claim_eligibility():
+    viewer, other = uuid4(), uuid4()
+    for claimant in (None, viewer, other):
+        row = HEALTHY | dict(continuity="offline", claimant=claimant, viewer_has_claim=True,
+                             sit_mm=720, stand_mm=1150)
+        view = desk_view(row, NOW, viewer)
+        assert view["claimed"] == (claimant is not None)
+        assert view["claimed_by_me"] == (claimant == viewer)
+        assert not view["available_to_claim"]
+        assert "claimant" not in view
+
+
 def test_claim_midpoint_includes_equality_without_overriding_freshness_or_faults():
     uid = uuid4()
     claimed = HEALTHY | dict(sit_mm=700, stand_mm=1100, claimant=uid)

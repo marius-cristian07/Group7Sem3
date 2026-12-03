@@ -34,15 +34,16 @@ export default function GroupMovement({ desks, groupIds, setGroupIds, token, onR
     }
   }
 
-  return <article className="cleaning" aria-label="Manager group controls">
+  return <article aria-label="Manager group controls">
     <h2>Group movement</h2>
     <p>Choose desks using the checkboxes on the floor plan.</p>
-    <form onSubmit={submit}>
+    <form className="group-form" onSubmit={submit}>
+      <div className="selection">
       <label><input type="checkbox" checked={all}
         ref={node => { if (node) node.indeterminate = ids.length > 0 && !all }}
         onChange={e => setGroupIds(e.target.checked ? desks.map(d => d.desk_id) : [])} />
         Select all desks</label>
-      <span>{ids.length} selected</span>
+      <span>{ids.length} selected</span></div>
       <label>Group target (mm) <input type="number" min="680" max="1320" required
         value={height} onChange={e => setHeight(e.target.valueAsNumber || '')} /></label>
       <button disabled={busy || !ids.length}>Request group movement</button>

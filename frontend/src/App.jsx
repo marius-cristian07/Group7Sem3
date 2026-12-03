@@ -4,7 +4,7 @@ import GroupMovement from './GroupMovement'
 import CleaningPanel from './CleaningPanel'
 import MovementPanel from './MovementPanel'
 import EventPanel from './EventPanel'
-import AccountPanel, { Login, Ownership } from './AccountPanel'
+import AccountPanel, { DashboardHeader, Login, Ownership } from './AccountPanel'
 import { api, fetchDesks, fetchErrors } from './api'
 import FloorPlan, { deskName, Timestamp } from './FloorPlan'
 
@@ -46,7 +46,7 @@ export function DeskDetail({ desk, errors, manager, children }) {
   const active = flags.filter(([on]) => on).map(([, name]) => name)
   return (
     <article aria-label={'Details for ' + deskName(desk)}>
-      <div className="card-title"><h2>{deskName(desk)}</h2><span className="zone">{desk.zone}</span></div>
+      <h2>{deskName(desk)}</h2>
       <dl>
         {manager && <div><dt>Desk ID</dt><dd className="id">{desk.desk_id}</dd></div>}
         <div><dt>Last observation</dt><dd><Timestamp value={desk.last_seen_at} /></dd></div>
@@ -84,17 +84,11 @@ export function Dashboard({ session, onLogout }) {
   const command = useRefresh(loadCommand, canMove ? desk?.latest_command_id : null, revision)
   const errors = useRefresh(fetchErrors, manager ? desk?.desk_id : null)
   const degraded = floor.failed || floor.data?.monitoring === 'degraded'
-  const online = floor.data?.monitoring === 'online'
-  let status = 'Connecting'
-  if (degraded) status = floor.failed ? 'API unavailable' : 'Monitoring interrupted'
-  else if (online) status = 'Receiving readings'
   return (
     <>
-      <header><span className="brand-mark" aria-hidden="true">▥</span>SmartOffice</header>
+      <DashboardHeader token={session.csrf_token} onLogout={onLogout} />
       <main>
-        <div className="page-title"><h1>Office floor plan</h1>
-          <span role="status" className={'signal ' + (degraded ? 'warning' : online ? 'online' : '')}>{status}</span>
-        </div>
+        <h1>Office floor plan</h1>
         {desk && <p aria-label="Warning device">{desk.warning_device
           ? (desk.warning_device === 'mock' ? 'Simulated Pico' : 'Physical USB Pico') + (floor.failed || !desk.warning_device_online ? ' offline' : ' online')
           : 'No warning device configured'}</p>}
@@ -109,7 +103,8 @@ export function Dashboard({ session, onLogout }) {
           }[d.sitting.reminder]}</p>}
         </section>)}
         <EventPanel session={session} desks={desks} />
-        {degraded && <p className="notice">{floor.data?.diagnostic || 'Showing the last available desk data.'}</p>}
+        {degraded && <p role="status" className="notice"><strong>{floor.failed ? 'API unavailable' : 'Monitoring interrupted'}</strong>
+          {' · '}{floor.data?.diagnostic || 'Showing the last available desk data.'}</p>}
         {desks.length > 0 && <FloorPlan desks={desks} selected={desk.desk_id} onSelect={setSelected}
           groupIds={manager ? groupIds : null} onToggle={id => setGroupIds(ids =>
             ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id])} />}
@@ -126,7 +121,7 @@ export function Dashboard({ session, onLogout }) {
         {!floor.data && !floor.failed && <p>Loading desk readings…</p>}
         {floor.data && !desks.length && <p>No desks discovered yet.</p>}
         {manager && <CleaningPanel setSelected={setRunId} token={session.csrf_token} />}
-        <AccountPanel session={session} refresh={refresh} onLogout={onLogout} />
+        <AccountPanel session={session} refresh={refresh} />
       </main>
     </>
   )

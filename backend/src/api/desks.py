@@ -58,6 +58,7 @@ class DeskView(TelemetryView):
     last_discovered_at: datetime | None
     active_fault: bool
     actionable: bool
+    claimed: bool
     claimed_by_me: bool
     available_to_claim: bool
 

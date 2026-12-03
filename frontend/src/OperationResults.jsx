@@ -38,8 +38,8 @@ export default function OperationResults({desks, token, selected, setSelected}) 
       {runs.map(r=><option key={r.run_id} value={r.run_id}>{stamp(r.start_at)} · {r.run_id.slice(0,8)}</option>)}</select>
       <p>Started {stamp(detail.start_at)}{detail.return_at && ' · Return '+stamp(detail.return_at)} {detail.reason?.replaceAll('_',' ')}</p>
       {detail.reason==='return_decision_required' && <button disabled={busy} onClick={()=>send('cleaning-runs/'+detail.run_id+'/return')}>Authorize overdue return</button>}
-      <ul>{detail.desks.map(d=><li key={d.desk_id}><strong>{desks.find(row=>row.desk_id===d.desk_id)?.name || d.desk_id}</strong>
-        {(detail.return_at?['raise','return']:['raise']).map(leg=><div key={leg}>{leg==='raise' && !detail.return_at?'Move':leg} · {d[leg].state} {d[leg].reason?.replaceAll('_',' ')}
-          {['warning','countdown'].includes(d[leg].state) && <button disabled={busy} onClick={()=>send('commands/'+d[leg].command_id+'/cancel')}>Cancel desk</button>}</div>)}</li>)}</ul>
+      <ul className="run-results">{detail.desks.map(d=><li key={d.desk_id}><strong>{desks.find(row=>row.desk_id===d.desk_id)?.name || d.desk_id}</strong>
+        <div>{(detail.return_at?['raise','return']:['raise']).map(leg=><div key={leg} className="result-leg"><span>{leg==='raise' && !detail.return_at?'Move':leg} · {d[leg].state} {d[leg].reason?.replaceAll('_',' ')}</span>
+          {['warning','countdown'].includes(d[leg].state) && <button className="cancel" disabled={busy} onClick={()=>send('commands/'+d[leg].command_id+'/cancel')}>Cancel desk</button>}</div>)}</div></li>)}</ul>
     </article>
 }

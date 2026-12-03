@@ -40,7 +40,37 @@ export function Ownership({ desk, session, refresh }) {
   </button>{message && <span role="alert">{message}</span>}</div>
 }
 
-export default function AccountPanel({ session, refresh, onLogout }) {
+export function DashboardHeader({ token, onLogout }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function logout() {
+    setBusy(true)
+    setError('')
+    try {
+      await api('auth/logout', {method:'POST', token})
+      onLogout()
+    } catch (e) {
+      if (e.status === 401) onLogout()
+      else { setError(e.message); setBusy(false) }
+    }
+  }
+  return <header className="topbar"><div className="topbar-inner">
+    <span className="brand">
+      <svg className="brand-mark" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true" focusable="false">
+        <path d="M2 12 8.5 4.5a2 2 0 0 1 1.5-.7h16a2 2 0 0 1 1.5.7L34 12Z" />
+        <path d="M2 14h32v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z" />
+        <rect x="4" y="17" width="3.5" height="12" rx="1" />
+        <rect x="28.5" y="17" width="3.5" height="12" rx="1" />
+        <path opacity=".65" d="M9 17h3v6H9zm15 0h3v6h-3z" />
+      </svg>
+      SmartOffice
+    </span>
+    <button className="sign-out" disabled={busy} onClick={logout}>Sign out</button>
+    {error && <p role="alert">{error}</p>}
+  </div></header>
+}
+
+export default function AccountPanel({ session, refresh }) {
   const [values, setValues] = useState(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -63,12 +93,7 @@ export default function AccountPanel({ session, refresh, onLogout }) {
     } catch (error) { setMessage(error.message) }
     finally { setBusy(false) }
   }
-  async function logout() {
-    try { await api('auth/logout', {method:'POST', token:session.csrf_token}); onLogout() }
-    catch (error) { if (error.status === 401) onLogout(); else setMessage(error.message) }
-  }
-  return <article className="preferences"><div className="card-title"><h2>My preferences</h2>
-    <button onClick={logout}>Sign out</button></div>
+  return <article className="preferences"><h2>My preferences</h2>
     {values && <form className="account-form" onSubmit={save}>
       {Object.entries({sit_mm:'Sitting height (mm)', stand_mm:'Standing height (mm)', sit_limit_min:'Sitting limit (minutes)'}).map(([key,label]) =>
         <label key={key}>{label}<input type="number" step="1" required min={key === 'sit_limit_min' ? 1 : 680}

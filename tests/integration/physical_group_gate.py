@@ -21,7 +21,7 @@ def main():
         with page.expect_response(lambda r:r.url.endswith("/auth/login")) as login:
             page.get_by_role("button",name="Sign in",exact=True).click()
         headers = {"Origin":base,"X-CSRF-Token":login.value.json()["csrf_token"]}
-        page.get_by_text("Receiving readings",exact=True).wait_for()
+        page.get_by_role("region", name="Office desk positions").wait_for()
         before = puts()
         desks = page.request.get(base + "/api/desks").json()["items"]
         assert len(desks) == 7 and all(d["actionable"] and d["height_mm"] != 1173 for d in desks)

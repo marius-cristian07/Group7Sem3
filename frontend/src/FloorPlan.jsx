@@ -4,10 +4,10 @@ export function deskName(desk) {
   return desk.name && desk.name !== desk.desk_id ? desk.name : `Desk ${desk.y * 4 + desk.x + 1}`
 }
 
-export function Timestamp({ value, short = false }) {
+export function Timestamp({ value }) {
   if (!value) return <span>Awaiting observation</span>
   const utc = new Date(value).toISOString()
-  const label = short ? utc.slice(11, 19) : utc.replace('T', ' ').slice(0, 23)
+  const label = utc.replace('T', ' ').slice(0, 23)
   return <time dateTime={value} title={utc}>{label} UTC</time>
 }
 
@@ -23,9 +23,8 @@ export default function FloorPlan({ desks, selected, onSelect, groupIds, onToggl
             <strong>{deskName(desk)}</strong>
             <span className="desk-state">{desk.status}</span>
             <span className="tile-height">{desk.height_mm ?? '—'} <small>mm</small></span>
-            <span>{desk.zone}{desk.claimed_by_me && ' · Claimed by you'}</span>
+            <span>{desk.claimed_by_me ? 'Claimed by you' : desk.claimed ? 'Claimed by someone else' : 'Unclaimed'}</span>
             {desk.active_fault && <span>Active fault</span>}
-            <Timestamp value={desk.last_seen_at} short />
           </button>
           {groupIds && <input className="desk-check" type="checkbox"
             style={{gridColumn: desk.x + 1, gridRow: desk.y + 1}}

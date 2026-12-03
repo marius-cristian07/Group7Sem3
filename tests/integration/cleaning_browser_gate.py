@@ -38,7 +38,7 @@ def main():
             page.get_by_label("Email", exact=True).fill(env["DEMO_MANAGER_EMAIL"])
             page.get_by_label("Password", exact=True).fill(env["DEMO_MANAGER_PASSWORD"])
             page.get_by_role("button", name="Sign in", exact=True).click()
-            page.get_by_text("Receiving readings", exact=True).wait_for()
+            page.get_by_role("region", name="Office desk positions").wait_for()
 
             def get(path):
                 response = page.request.get(base + "/api/" + path)
