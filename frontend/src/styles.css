@@ -31,7 +31,7 @@
   --font-body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
 
   /* Major third (1.25) from 18 px. */
-  --step--1: .9rem;     /* labels, metadata, tags */
+  --step--1: 1rem;      /* labels, metadata, tags */
   --step-0: 1.125rem;   /* body, controls, tile names */
   --step-1: 1.406rem;   /* h3, lead lines, the countdown line */
   --step-2: 1.758rem;   /* h2, tile heights */
@@ -86,7 +86,6 @@ dd { font-variant-numeric: tabular-nums; }
 .tone-warning { background: var(--amber); color: var(--amber-text); box-shadow: inset 3px 0 0 var(--amber-edge); }
 .tone-danger { background: var(--danger-tint); color: var(--danger); box-shadow: inset 3px 0 0 var(--danger); }
 .tone-success { color: var(--success); padding-inline: 0; }
-.tone-success::before, .tone-success-text::before { content: "✓ "; }
 .tone-plain { color: var(--text-muted); padding-inline: 0; }
 .tone-danger-text { color: var(--danger); font-weight: 600; }
 .tone-warning-text { color: var(--amber-text); }
@@ -209,6 +208,7 @@ legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; color: var(--te
 .group-form .selection { margin-right: auto; }
 .group-bar [role=alert] { margin-top: var(--s2); }
 .floor-grid { display: grid; gap: var(--s4); align-items: start; }
+.floor-grid.solo { grid-template-columns: minmax(0, 62rem); }
 .plan-column { min-width: 0; }
 
 .plan-scroll { overflow-x: auto; margin: calc(-1 * var(--s2)); padding: var(--s2); }
@@ -221,8 +221,15 @@ legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; color: var(--te
 .desk-tile:hover { border-color: var(--line-strong); }
 .desk-tile:active { background: var(--paper); }
 .desk-tile[aria-pressed=true] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-.desk-tile.mine { box-shadow: inset 5px 0 0 var(--accent); }
-.desk-tile.mine[aria-pressed=true] { box-shadow: inset 5px 0 0 var(--accent), inset 0 0 0 1px var(--ink); }
+.desk-tile.mine { background: var(--ink-hover); border-color: var(--ink-hover); color: var(--white); }
+.desk-tile.mine:hover { border-color: var(--ink); }
+.desk-tile.mine:active { background: var(--ink-raised); }
+.desk-tile.mine[aria-pressed=true] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+.mine .tile-height small, .mine .tag-plain { color: var(--on-ink-muted); }
+.mine + .desk-check { accent-color: var(--white); }
+.tile-claim.tag-grey { display: inline-block; padding: .125em .5em; border-radius: 2px; background: var(--disabled-bg); color: var(--disabled-text); }
+.desk-tile .ownership { margin-top: auto; padding-top: var(--s1); }
+.desk-tile .ownership button { min-height: 2.5rem; padding-inline: .875rem; }
 .desk-tile.state-error { border-top: 3px solid var(--danger); }
 .desk-tile.state-offline { background: var(--paper); }
 .state-offline .tile-height { color: var(--text-muted); }
@@ -230,7 +237,7 @@ legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; color: var(--te
 .tile-height { margin-block: var(--s1); font-size: var(--step-2); font-weight: 600; line-height: 1.1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .tile-height small { font-size: var(--step--1); font-weight: 400; letter-spacing: .01em; color: var(--text-muted); }
 .tile-claim { margin-top: auto; padding-top: var(--s1); font-size: var(--step--1); color: var(--text-muted); }
-.mine .tile-claim { color: var(--ink); font-weight: 600; }
+.mine .tile-claim { color: var(--white); font-weight: 600; }
 input.desk-check { z-index: 1; align-self: start; justify-self: end; width: 1.375rem; height: 1.375rem; margin: var(--s3); }
 .desk-tile:has(+ .desk-check) { padding-right: 3rem; }
 .desk-tile:has(+ .desk-check:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }

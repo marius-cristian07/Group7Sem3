@@ -55,9 +55,6 @@ const loadCommand = (id, signal) => api('commands/' + id, {signal})
 const loadFloor = (_, signal) => fetchDesks(signal)
 
 export function DeskDetail({ desk, errors, manager, children }) {
-  const flags = [[desk.position_lost, 'Position lost'], [desk.overload_up, 'Upward overload'],
-    [desk.overload_down, 'Downward overload'], [desk.anti_collision, 'Anti-collision']]
-  const active = flags.filter(([on]) => on).map(([, name]) => name)
   return (
     <article className="inspector" id="inspector" aria-label={'Details for ' + deskName(desk)}>
       <header>
@@ -67,11 +64,8 @@ export function DeskDetail({ desk, errors, manager, children }) {
       <dl>
         {manager && <div><dt>Desk ID</dt><dd className="id">{desk.desk_id}</dd></div>}
         <div><dt>Last reading</dt><dd><Timestamp value={desk.last_seen_at} /></dd></div>
-        <div><dt>Safety flags</dt><dd className={active.length ? 'tone-danger-text' : ''}>
-          {active.join(', ') || (desk.last_seen_at ? 'None' : 'Unknown')}</dd></div>
         <div><dt>Source status</dt><dd>{desk.source_status ?? 'Unknown'}</dd></div>
         <div><dt>Speed</dt><dd>{desk.speed_mm_s ?? '—'} mm/s</dd></div>
-        <div><dt>Activations</dt><dd>{desk.activations ?? '—'}</dd></div>
         <div><dt>Sit–stand changes</dt><dd>{desk.sit_stand_count ?? '—'}</dd></div>
       </dl>
       {children}
@@ -118,8 +112,6 @@ function Facts({ desks, floor }) {
   const deviceDown = device && (!device.warning_device || floor.failed || !device.warning_device_online)
   const live = !floor.failed && floor.data?.monitoring !== 'degraded'
   return <ul className="facts">
-    <li>{desks.filter(d => d.claimed).length} in use</li>
-    <li>{desks.filter(d => d.available_to_claim).length} free</li>
     {device && <li aria-label="Warning device" className={deviceDown ? 'tag tone-warning' : ''}>{deviceLabel(device, floor.failed)}</li>}
     <li className={live ? '' : 'tag tone-warning'}>{live ? 'Monitoring live' : 'Monitoring interrupted'}</li>
   </ul>
@@ -204,20 +196,20 @@ export function Dashboard({ session, onLogout }) {
         {desks.length > 0 && <section className="band floor" aria-labelledby="floor-title">
           <header className="band-head wrap"><h2 id="floor-title">Floor plan</h2></header>
           <div className="wrap">
-          <div className="floor-grid">
+          <div className={manager ? 'floor-grid' : 'floor-grid solo'}>
             <div className="plan-column">
               {manager && <GroupMovement desks={desks} groupIds={groupIds}
                 setGroupIds={setGroupIds} token={session.csrf_token} onRun={setRunId} />}
-              <FloorPlan desks={desks} selected={desk?.desk_id} onSelect={setSelected}
-                groupIds={manager ? groupIds : null} onToggle={id => setGroupIds(ids =>
+              {manager ? <FloorPlan desks={desks} selected={desk?.desk_id} onSelect={setSelected}
+                groupIds={groupIds} onToggle={id => setGroupIds(ids =>
                   ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id])} />
+                : <FloorPlan desks={desks} claim={d => d.available_to_claim
+                  ? <Ownership desk={d} session={session} refresh={refresh} /> : null} />}
             </div>
-            {desk && <DeskDetail desk={desk} manager={manager} errors={errors}>
-              {manager || !desk.claimed_by_me ? <Ownership key={desk.desk_id} desk={desk} session={session} refresh={refresh} />
-                : <p className="meta">Your desk. Its controls are at the top of the page.</p>}
-              {!manager && mine && !desk.claimed_by_me && <p className="meta">Release {deskName(mine)} before claiming another desk.</p>}
-              {manager && <MovementPanel key={'move-' + desk.desk_id} desk={desk} manager token={session.csrf_token}
-                command={command} refresh={refresh} />}
+            {manager && desk && <DeskDetail desk={desk} manager errors={errors}>
+              <Ownership key={desk.desk_id} desk={desk} session={session} refresh={refresh} />
+              <MovementPanel key={'move-' + desk.desk_id} desk={desk} manager token={session.csrf_token}
+                command={command} refresh={refresh} />
             </DeskDetail>}
           </div>
           </div>

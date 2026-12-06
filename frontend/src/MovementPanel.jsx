@@ -5,7 +5,7 @@ const active = ['warning','countdown','dispatch_reserved','moving','uncertain']
 const labels = {
   warning:'Waiting for warning delivery', countdown:'Cancellation window open',
   dispatch_reserved:'Dispatch reserved. Cancellation is too late.', moving:'Target accepted. Waiting for the desk to settle.',
-  completed:'Completed at the observed target', cancelled:'Cancelled before dispatch', blocked:'Movement blocked',
+  completed:'Reached height', cancelled:'Cancelled before dispatch', blocked:'Movement blocked',
   failed:'Movement failed', uncertain:'Movement outcome uncertain. Manager review required.',
   reviewed:'Reviewed by a manager', no_op:'Already at target',
 }
@@ -61,8 +61,8 @@ export default function MovementPanel({desk, manager, token, command, refresh, p
     </>}
     {command.failed && <p role="alert">Command status unavailable.</p>}
     {current && <><p role="status" className={'command tag tone-' + (tones[current.state] ?? 'plain')}>
-      {labels[current.state]} · {current.target_mm} mm
-      {current.reason && <> · {current.reason.replaceAll('_',' ')}</>}</p>
+      {labels[current.state]}{current.state !== 'completed' && <> · {current.target_mm} mm
+      {current.reason && <> · {current.reason.replaceAll('_',' ')}</>}</>}</p>
       {current.state === 'blocked' && current.reason === 'receipt_timeout' &&
         <p className="meta">Desk device receipt {current.pico_receipt_at ? 'confirmed' : 'missing'}. Visible dashboard receipt {current.dashboard_receipt_at ? 'confirmed' : 'missing'}.</p>}
       {['warning','countdown'].includes(current.state) &&

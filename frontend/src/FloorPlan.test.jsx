@@ -94,13 +94,32 @@ it('shows employees a friendly name even before discovery resolves the desk name
   const errors = vi.spyOn(api, 'fetchErrors')
   vi.spyOn(api, 'api').mockResolvedValue({sit_mm:720, stand_mm:1150, sit_limit_min:45})
   await act(async () => root.render(<Dashboard session={{role:'employee'}} />))
-  expect(host.querySelector('article h2').textContent).toBe('Desk 7')
-  for (const hidden of ['private-id', 'Desk ID', 'Reading history', 'Historical errors']) {
+  expect(host.querySelector('.desk-tile .tile-name').textContent).toBe('Desk 7')
+  expect(host.querySelector('article[aria-label^="Details"]')).toBeNull()
+  for (const hidden of ['private-id', 'Desk ID', 'Reading history', 'Error history']) {
     expect(host.textContent).not.toContain(hidden)
   }
   expect(host.querySelector('.desk-check')).toBeNull()
   expect(host.querySelector('[aria-label="Manager group controls"]')).toBeNull()
   expect(errors).not.toHaveBeenCalled()
+})
+
+it('lets an employee claim a free desk from its tile on the floor plan', async () => {
+  // Given an employee viewing a floor with one free desk and one taken desk
+  const desks = [{...data, desk_id:'free', status:'seated', available_to_claim:true},
+    {...data, desk_id:'taken', x:3, status:'seated', claimed:true, available_to_claim:false}]
+  vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:desks, monitoring:'online'})
+  const calls = vi.spyOn(api, 'api').mockResolvedValue({sit_mm:720, stand_mm:1150, sit_limit_min:45})
+  await act(async () => root.render(<Dashboard session={{role:'employee', csrf_token:'csrf'}} />))
+
+  // Then only the free desk offers Claim desk; the taken one says who holds it
+  const free = host.querySelector('[data-desk-id="free"]')
+  expect(free.querySelector('button').textContent).toBe('Claim desk')
+  expect(host.querySelector('[data-desk-id="taken"]').lastElementChild.textContent).toBe('Claimed by someone else')
+
+  // When the employee presses Claim desk, Then that desk is claimed
+  await act(async () => free.querySelector('button').click())
+  expect(calls).toHaveBeenCalledWith('desks/free/claim', {method:'POST', token:'csrf'})
 })
 
 it.each([

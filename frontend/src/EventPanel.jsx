@@ -66,7 +66,6 @@ export default function EventPanel({session, desks}) {
       setError('')
     } catch (e) { setError(e.message) }
   }
-  const physical = desks.some(d => d.warning_device === 'physical')
   const shown = events.filter(e => e.deadline > now)
   if (!shown.length && !error) return null
   return <div className="alerts">{shown.map(e => <div role="alert" key={e.event_id} className="notice movement-warning">
@@ -79,7 +78,6 @@ export default function EventPanel({session, desks}) {
         'Moves in ' + Math.max(0, Math.ceil((e.cancelAt - now) / 1000)) + ' s'}</p>}
       {(e.command_id || e.operation_id) && <div className="alert-action">
         <button className="cancel" onClick={() => cancel(e)}>{e.operation_id ? "Cancel group movement" : "Cancel this movement"}</button>
-        {physical && <span>or tap the button on the Pico</span>}
       </div>}
     </div>
   </div>)}{error && <p role="alert" className="wrap">{error}</p>}</div>

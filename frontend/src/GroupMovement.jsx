@@ -24,9 +24,8 @@ export default function GroupMovement({ desks, groupIds, setGroupIds, token, onR
         body: {...body, client_request_id: retry.current.id}})
       retry.current = null
       onRun(result.run_id)
-      setMessage({ok: true, text: 'Requested. Follow it under Recent runs.'})
     } catch (error) {
-      setMessage({ok: false, text: error.code === 'active_user_changed'
+      setMessage({text: error.code === 'active_user_changed'
         ? 'Another sign-in took control of the shared Pico. Sign out and sign in again, then request the movement.'
         : error.message})
     } finally {
@@ -46,6 +45,6 @@ export default function GroupMovement({ desks, groupIds, setGroupIds, token, onR
       <button disabled={busy || !ids.length} aria-busy={busy}>
         {ids.length ? `Move ${ids.length} desk${ids.length > 1 ? 's' : ''}` : 'Move desks'}</button>
     </form>
-    {message && <p role="alert" className={message.ok ? 'tone-success-text' : ''}>{message.text}</p>}
+    {message && <p role="alert">{message.text}</p>}
   </section>
 }
