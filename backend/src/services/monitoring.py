@@ -41,7 +41,7 @@ def desk_view(row, now, viewer=None, warning_device=None, warning_device_online=
 
 
 def evidence(row, values, status, reset, at):
-    """What this fresh reading adds to the movement safety evidence (docs/refactor/PLAN.md 2.1)."""
+    """What this fresh reading adds to the movement safety evidence (docs/ARCHITECTURE.md, Database)."""
     found = {}
     if any(row[k] != v for k, v in values.items()) or status in ("moving", "error"):
         found["last_activity_at"] = at

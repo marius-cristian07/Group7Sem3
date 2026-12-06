@@ -4,12 +4,12 @@ A FastAPI + PostgreSQL backend, a React/Vite dashboard, a vendored WiFi2BLE desk
 
 ## Current task
 
-The refactor on branch `refactor` is in its final phase. `docs/refactor/BRIEF.md` has the phases, `docs/refactor/PLAN.md` the approved decisions, `docs/refactor/CHANGES.md` what changed. The behaviour that must survive is in `docs/refactor/CurrentFunctionality.txt` (written before the refactor).
+The refactor on branch `refactor` is complete. `docs/refactor/CHANGES.md` records what changed and why. The behaviour that must survive is in `docs/refactor/CurrentFunctionality.txt` (written before the refactor; `CHANGES.md` lists the approved differences).
 
 ## Always
 
 - Work on the `refactor` branch. Never commit to `main`.
-- Keep the JSON API stable unless `docs/refactor/PLAN.md` (approved by the user) says otherwise. Change the frontend and tests in the same commit as any API change.
+- Keep the JSON API stable unless the user approves a change; record approved changes in `docs/refactor/CHANGES.md`. Change the frontend and tests in the same commit as any API change.
 - Small commits. Every commit leaves the test suite green.
 - Do not delete a test until its behaviour is covered by a replacement you have run.
 - Cross-platform only: no Windows-only scripts, shells or paths in anything you add. Use `docker compose` and `python` with `pathlib`.

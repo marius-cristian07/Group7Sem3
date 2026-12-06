@@ -113,4 +113,4 @@ laptop. `python embedded/bench.py` builds the hardware bring-up bench and loads 
 | `tools/usb_bridge.py`, `tools/mock-pico` | The USB bridge (physical mode) and the simulated Pico (mock mode) |
 | `embedded/` | Pico W firmware and its build scripts |
 | `simulator/` | The supplied desk simulator (`vendor/` is not edited) |
-| `docs/` | `ARCHITECTURE.md` (components and database), functionality coverage, refactor records, history |
+| `docs/` | `ARCHITECTURE.md` (components and database), functionality coverage, the refactor's change record |

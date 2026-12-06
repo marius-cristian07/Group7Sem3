@@ -14,7 +14,7 @@ async def current_operator(session, now):
 
 
 async def superseded(session, raised, returning=None):
-    """Has anything touched the desk since its raise settled? Then it is not returned (PLAN 2.1)."""
+    """Has anything touched the desk since its raise settled? Then it is not returned (docs/ARCHITECTURE.md, Database)."""
     later = select(DeskCommand.id).where(DeskCommand.desk_id == raised.desk_id,
                                          DeskCommand.created_at > raised.created_at,
                                          DeskCommand.session_id.is_not(None))

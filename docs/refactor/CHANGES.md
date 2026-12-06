@@ -1,7 +1,7 @@
 # What the refactor changed
 
 Branch `refactor`, December 2026. The behaviour in `CurrentFunctionality.txt` is kept. This file lists what was
-removed or changed on purpose, each approved in `PLAN.md` or allowed by `BRIEF.md`. The state before the schema
+removed or changed on purpose, each one approved during the refactor. The state before the schema
 change is tagged `pre-schema-change`.
 
 ## In numbers
@@ -13,7 +13,7 @@ change is tagged `pre-schema-change`.
 | Migrations | 7 (`001`–`007`) | 1 (`001_initial`) |
 | PowerShell scripts | 4 | 0 |
 | Setup steps before `docker compose up` | 4 (`configure.py`, compose, seed, provision) | 0 |
-| Tests (pytest/Vitest cases, as counted in `BASELINE.md`) | 86: 28 backend, 37 integration (needed the full stack), 13 frontend, 8 USB | 317: 294 API and unit (incl. the USB bridge), 23 frontend; none needs the full stack |
+| Tests (pytest/Vitest cases, as counted before the refactor) | 86: 28 backend, 37 integration (needed the full stack), 13 frontend, 8 USB | 317: 294 API and unit (incl. the USB bridge), 23 frontend; none needs the full stack |
 
 ## Database
 
@@ -32,7 +32,7 @@ Dropped tables:
 Dropped columns, among others: `desks.manufacturer`, `desks.zone`, `desks.source_epoch`, `desks.last_sample_at`,
 `desks.last_discovered_at`; `command_history.reviewer_id`, `note` (moved to `desk_commands`), `observed_mm`,
 `observed_at`; the JSON `settings` of schedules and runs (now real columns). The append-only trigger on
-`command_history` is gone. `PLAN.md` section 3 maps every old column.
+`command_history` is gone.
 
 The Compose database volume is renamed from `postgres_data` to `smartoffice_db`, and the seven migrations are
 squashed into one. An existing database is not upgraded: the app starts on a new, empty volume and seeds the
@@ -84,9 +84,9 @@ demo accounts again. The old volume is left untouched; delete it yourself when y
 | `backend/seed_demo.py` | `python -m src.demo`, run by the backend at startup |
 | `.local/api_keys.json` | Written inside the simulator container from `SIMULATOR_API_KEY` |
 | `.local/physical.json`, `.local/mock.json`, `.local/usb-venv` | `.env`; any Python with `pip install -r tools/requirements.txt` |
-| `tests/integration/` (incl. `test_migration.py`), `backend/tests/` | `tests/api`, `tests/unit`; `old-tests.md` maps every old test |
+| `tests/integration/` (incl. `test_migration.py`), `backend/tests/` | `tests/api`, `tests/unit`; every old test's behaviour is covered by a new one |
 | Playwright gates (`fleet_gate.py`, `handover_browser_gate.py`, `cleaning_browser_gate.py`) and `physical_move_gate.py`, `physical_group_gate.py` | Not replaced; browser and hardware checks are manual |
-| `README.md` stage records | Moved to `docs/history/stage-records.md` |
+| `README.md` stage records | Removed (they remain in the Git history) |
 
 ## Upgrading an existing checkout
 

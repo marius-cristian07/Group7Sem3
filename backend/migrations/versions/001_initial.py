@@ -1,4 +1,4 @@
-"""The SmartOffice schema: eleven tables (docs/refactor/PLAN.md, section 2).
+"""The SmartOffice schema: eleven tables (see docs/ARCHITECTURE.md, Database).
 
 This single baseline replaces migrations 001-007. A database built by those
 cannot be upgraded; Compose now uses a new volume, so it starts empty.

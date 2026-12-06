@@ -1,4 +1,4 @@
-"""The database schema: eleven tables. See docs/refactor/PLAN.md, section 2."""
+"""The database schema: eleven tables. See docs/ARCHITECTURE.md, Database."""
 from datetime import datetime
 from uuid import UUID
 
@@ -47,7 +47,7 @@ class Desk(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(Stamp)
     read_started_at: Mapped[datetime | None] = mapped_column(Stamp)       # a move completes only on a later reading
     prior_stationary_at: Mapped[datetime | None] = mapped_column(Stamp)   # the reading before, if still at the same height
-    # Movement safety evidence, in place of a reading history (PLAN 2.1).
+    # Movement safety evidence, in place of a reading history (docs/ARCHITECTURE.md, Database).
     last_activity_at: Mapped[datetime | None] = mapped_column(Stamp)  # values changed, or moving or in error
     last_fault_at: Mapped[datetime | None] = mapped_column(Stamp)     # in error
     last_gap_at: Mapped[datetime | None] = mapped_column(Stamp)       # stale, offline, unknown or reset

@@ -45,7 +45,7 @@ The allowed state changes are the `TRANSITIONS` table in `services/desk_control.
 
 11 tables, 113 columns, one Alembic migration (`001_initial`). Reading history is not stored: each desk row
 keeps four timestamps (`last_activity_at`, `last_fault_at`, `last_gap_at`, `last_lost_at`) that answer the
-safety questions a history used to. `docs/refactor/PLAN.md` explains each table and what it replaced.
+safety questions a history used to. `docs/refactor/CHANGES.md` lists each old table and what replaced it.
 
 ```mermaid
 erDiagram

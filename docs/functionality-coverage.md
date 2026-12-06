@@ -30,7 +30,7 @@ Every statement in [`docs/refactor/CurrentFunctionality.txt`](refactor/CurrentFu
 | Stale data stays visible during an outage and recovers when the desk returns. | `api/test_monitoring.py`: `test_stale_desk_still_shows_its_last_height`, `test_monitoring_reports_degraded_during_a_simulator_outage`, `test_desks_recover_when_the_simulator_answers_again`, `test_offline_desk_comes_back_when_the_simulator_lists_it_again` |
 | Collision, overload or lost-position flags put a desk into an error state… | `api/test_monitoring.py`: `test_desk_posture_follows_the_simulator` (anti-collision, upward and downward overload, position lost, collision status), `test_fault_flag_is_reported_as_an_active_fault` |
 | …and block movement. | `api/test_movement.py`: `test_desk_in_error_blocks_movement`, `test_fault_during_the_countdown_blocks_the_move`, `test_collision_while_moving_fails_the_command`; `api/test_claims.py::test_desk_in_error_cannot_be_claimed`; `api/test_group_moves.py::test_desk_in_error_is_blocked_while_the_rest_of_the_group_moves` |
-| A reading is saved about once a minute. The API serves reading history, but the dashboard does not show it. | **Gap, on purpose.** The brief allows removing reading history and `GET /api/desks/{id}/history`. Removed in the schema commit (PLAN 4.1), with its old test. |
+| A reading is saved about once a minute. The API serves reading history, but the dashboard does not show it. | **Gap, on purpose.** Reading history and `GET /api/desks/{id}/history` were removed in the refactor, with their old test (see `refactor/CHANGES.md`). |
 
 ## Desk claims
 
@@ -106,5 +106,5 @@ Every statement in [`docs/refactor/CurrentFunctionality.txt`](refactor/CurrentFu
 
 ## Not covered by the API suite
 
-- **Browser flows** (the React dashboard in a real browser): not tested. Component tests (Vitest with jsdom, the API mocked) cover the floor plan and desk detail (`FloorPlan.test.jsx`), signing in and claiming or releasing a desk (`AccountPanel.test.jsx`), the movement warning's receipt, countdown and cancel (`EventPanel.test.jsx`) and the operation results (`OperationResults.test.jsx`). An end-to-end check against the running stack is the optional smoke test in `refactor/PLAN.md` section 12.
+- **Browser flows** (the React dashboard in a real browser): not tested. Component tests (Vitest with jsdom, the API mocked) cover the floor plan and desk detail (`FloorPlan.test.jsx`), signing in and claiming or releasing a desk (`AccountPanel.test.jsx`), the movement warning's receipt, countdown and cancel (`EventPanel.test.jsx`) and the operation results (`OperationResults.test.jsx`). An end-to-end check against the running stack is the optional smoke test `tests/stack/test_stack.py`.
 - **Physical Pico**: needs the board; not testable here.
