@@ -29,39 +29,40 @@ from src.repositories.desks import DeskRepository, StorageError
 from src.services.monitoring import Monitoring, UnknownDesk
 
 
-def create_app():
+def create_app(source=None, clock=None, background=True):
+    """Build the app. Tests pass a fake desk source and clock and drive the loops themselves."""
     database = Database()
     # HTTPX info logs include request URLs, which carry the vendor credential.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    client = httpx.AsyncClient(base_url=os.environ["SIMULATOR_BASE_URL"],
-                               timeout=1.0, trust_env=False)
-    source = Wifi2BleClient(client, os.environ["SIMULATOR_API_KEY"])
+    client = None
+    if source is None:
+        client = httpx.AsyncClient(base_url=os.environ["SIMULATOR_BASE_URL"],
+                                   timeout=1.0, trust_env=False)
+        source = Wifi2BleClient(client, os.environ["SIMULATOR_API_KEY"])
+    timing = {} if clock is None else {"clock": clock, "monotonic": lambda: clock().timestamp()}
     monitor = Monitoring(source, DeskRepository(database.sessions),
-                         epoch=os.getenv("SIMULATOR_EPOCH", "initial"))
+                         epoch=os.getenv("SIMULATOR_EPOCH", "initial"), **timing)
 
-    control = DeskControl(CommandRepository(database.sessions), source)
+    clocked = {} if clock is None else {"clock": clock}
+    control = DeskControl(CommandRepository(database.sessions), source, **clocked)
 
     scheduling = Scheduling(control)
 
     @asynccontextmanager
     async def lifespan(app):
-        async with client:
-            poller = asyncio.create_task(monitor.run())
-            scheduler = asyncio.create_task(scheduling.run())
-            dispatch = asyncio.create_task(control.run())
-            try:
-                yield
-            finally:
-                scheduler.cancel()
+        loops = [monitor.run, control.run, scheduling.run] if background else []
+        tasks = [asyncio.create_task(loop()) for loop in loops]
+        try:
+            yield
+        finally:
+            # Stop the scheduler, then dispatch, then the poller.
+            for task in reversed(tasks):
+                task.cancel()
                 with suppress(asyncio.CancelledError):
-                    await scheduler
-                dispatch.cancel()
-                with suppress(asyncio.CancelledError):
-                    await dispatch
-                poller.cancel()
-                with suppress(asyncio.CancelledError):
-                    await poller
-                await database.engine.dispose()
+                    await task
+            if client is not None:
+                await client.aclose()
+            await database.engine.dispose()
 
     app = FastAPI(title="SmartOffice", lifespan=lifespan)
 
@@ -90,9 +91,12 @@ def create_app():
     async def account_error(request, exc):
         return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status)
 
-    accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"])
+    accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"], **clocked)
     auth = BrowserAuth(accounts)
-    devices = Devices(EventRepository(database.sessions))
+    devices = Devices(EventRepository(database.sessions), **clocked)
+    # The loops' single steps, so tests can run them under a fake clock.
+    app.state.database, app.state.devices = database, devices
+    app.state.monitor, app.state.control, app.state.scheduling = monitor, control, scheduling
     app.include_router(schedule_routes(scheduling, auth))
     app.include_router(command_routes(control, auth))
     app.include_router(pico_routes(devices))
