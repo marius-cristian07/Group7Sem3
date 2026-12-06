@@ -88,6 +88,17 @@ async def test_session_cookie_is_http_only_and_same_site(office):
     assert "httponly" in cookie and "samesite=lax" in cookie
 
 
+async def test_session_cookie_is_secure_over_https(office):
+    alex = office.browser("alex")
+
+    response = await office.request("POST", "https://office.test/api/auth/login",
+                                    headers={"Origin": "https://office.test"},
+                                    json={"email": alex.email, "password": "correct horse battery staple"})
+
+    assert response.status_code == 200
+    assert "; secure" in response.headers["set-cookie"].lower()
+
+
 async def test_tampered_session_cookie_is_rejected(alex):
     alex.cookie = alex.cookie[:-4] + ("AAAA" if not alex.cookie.endswith("AAAA") else "BBBB")
 

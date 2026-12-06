@@ -98,6 +98,31 @@ async def test_preview_flags_a_start_time_skipped_by_the_spring_clock_change(man
     assert utc(response.json()["start_utc"]) == datetime(2027, 3, 28, 1, tzinfo=UTC)
 
 
+async def test_preview_moves_a_return_time_skipped_by_the_spring_clock_change(manager, clock):
+    clock.now = datetime(2027, 3, 27, 12, tzinfo=UTC)  # the clocks go forward at 02:00 on Sunday 28 March
+    await manager.sign_in()
+
+    response = await manager.post("/api/schedules/preview", {
+        "scope": {"all": True}, "timezone": "Europe/Copenhagen", "weekdays": [7],
+        "start_local": "01:00", "end_local": "02:20"})
+
+    assert response.json()["adjustment"] == "adjusted_return"
+    assert utc(response.json()["end_utc"]) == datetime(2027, 3, 28, 1, tzinfo=UTC)  # 03:00 summer time
+
+
+async def test_preview_uses_the_first_of_two_repeated_times_in_autumn(manager, clock):
+    clock.now = datetime(2027, 10, 30, 12, tzinfo=UTC)  # the clocks go back at 03:00 on Sunday 31 October
+    await manager.sign_in()
+
+    response = await manager.post("/api/schedules/preview", {
+        "scope": {"all": True}, "timezone": "Europe/Copenhagen", "weekdays": [7],
+        "start_local": "02:20", "end_local": "03:20"})
+
+    window = response.json()
+    assert (utc(window["start_utc"]), utc(window["end_utc"])) == (datetime(2027, 10, 31, 0, 20, tzinfo=UTC),
+                                                                   datetime(2027, 10, 31, 2, 20, tzinfo=UTC))
+
+
 async def test_manager_edits_a_schedule(manager):
     schedule = (await manager.save_schedule()).json()["schedule_id"]
 
@@ -195,6 +220,18 @@ async def test_desk_moved_by_hand_during_the_window_is_not_returned(manager, sim
 
     assert (await manager.results(run, "return"))["desk-1"] == ("skipped", "intervening_change")
     assert simulator.height("desk-1") == 900
+
+
+async def test_desk_moved_away_and_back_during_the_window_is_not_returned(manager, simulator, office):
+    run = await run_now(manager, await one_minute_schedule(manager))
+    await office.wait(seconds=12)
+    moved_twice = simulator.desks["desk-1"].activations + 2
+
+    simulator.set("desk-1", activations=moved_twice)  # same height as before: only the counter shows it
+    await office.wait(minutes=1, seconds=20)
+
+    assert (await manager.results(run, "return"))["desk-1"] == ("skipped", "intervening_change")
+    assert simulator.height("desk-1") == 1150
 
 
 async def test_same_request_id_twice_starts_one_run(manager):

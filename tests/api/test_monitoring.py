@@ -186,6 +186,41 @@ async def test_offline_desk_comes_back_when_the_simulator_lists_it_again(alex, d
     assert (await alex.desk(desk))["continuity"] == "fresh"
 
 
+async def test_one_desk_sending_bad_data_does_not_stop_the_others(alex, simulator, office):
+    simulator.send_garbage("desk-1")
+    simulator.set("desk-2", height_mm=845)
+
+    await office.wait(seconds=6)
+
+    assert (await alex.desk("desk-1"))["continuity"] == "stale"
+    other = await alex.desk("desk-2")
+    assert (other["continuity"], other["height_mm"]) == ("fresh", 845)
+
+
+async def test_desk_that_answers_not_found_goes_offline(alex, desk, simulator, office):
+    simulator.answer_not_found(desk)
+
+    await office.wait(seconds=1)
+
+    assert (await alex.desk(desk))["continuity"] == "offline"
+
+
+async def test_desk_that_cannot_be_read_is_retried_less_and_less_often(desk, simulator, office):
+    simulator.answer_not_found(desk)
+    simulator.reads.clear()
+
+    await office.wait(seconds=20)
+
+    # Retries after 1, 2, 4 and then every 5 seconds, instead of every second.
+    assert simulator.reads.count(desk) == 6
+
+
+async def test_simulator_is_asked_about_at_most_two_desks_at_once(simulator, office):
+    await office.wait(seconds=1)
+
+    assert simulator.most_reads_at_once == 2
+
+
 # Error history (manager only)
 
 

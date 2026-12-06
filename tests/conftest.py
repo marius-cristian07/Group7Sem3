@@ -23,6 +23,7 @@ The functions marked PLUMBING reach past the API (to build the app, reset the
 database, add users and register the Pico). They are the only code here that
 knows about the schema or the service classes.
 """
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import os
@@ -84,12 +85,23 @@ class FakeSimulator:
         self.moves = []              # every (desk_id, target_mm) the backend sent
         self.reply = "accept"        # "accept", "lost", "wrong_height" or "crash"
         self.moves_instantly = True  # False: the desk ignores the move until a test changes it
+        self.reads = []              # every desk_id the backend read
+        self.reading = 0             # reads in progress right now
+        self.most_reads_at_once = 0
+        self.garbled = set()         # desks whose replies fail validation
+        self.not_found = set()       # desks that are listed but answer 404
 
     def set(self, desk_id, **changes):
         self.desks[desk_id] = replace(self.desks[desk_id], **changes)
 
     def height(self, desk_id):
         return self.desks[desk_id].height_mm
+
+    def send_garbage(self, desk_id):
+        self.garbled.add(desk_id)
+
+    def answer_not_found(self, desk_id):
+        self.not_found.add(desk_id)
 
     def unplug(self, desk_id):
         self.unplugged = self.desks.pop(desk_id)
@@ -103,11 +115,20 @@ class FakeSimulator:
         return list(self.desks)
 
     async def read_desk(self, desk_id):
-        if not self.reachable:
-            raise IntegrationError("simulator unavailable or invalid JSON")
-        if desk_id not in self.desks:
-            raise IntegrationError("simulator returned HTTP 404", 404)
-        return self.desks[desk_id]
+        self.reads.append(desk_id)
+        self.reading += 1
+        self.most_reads_at_once = max(self.most_reads_at_once, self.reading)
+        try:
+            await asyncio.sleep(0)  # let other reads start, as a real network call would
+            if not self.reachable:
+                raise IntegrationError("simulator unavailable or invalid JSON")
+            if desk_id not in self.desks or desk_id in self.not_found:
+                raise IntegrationError("simulator returned HTTP 404", 404)
+            if desk_id in self.garbled:
+                raise IntegrationError("invalid desk snapshot")
+            return self.desks[desk_id]
+        finally:
+            self.reading -= 1
 
     async def set_target_mm(self, desk_id, target):
         self.moves.append((desk_id, target))
@@ -392,6 +413,11 @@ def anyio_backend():
     return "asyncio"
 
 
+def alembic_config():
+    # PLUMBING: the backend's migration settings.
+    return Config(Path(src.config.__file__).resolve().parents[1] / "alembic.ini")
+
+
 @pytest.fixture(scope="session")
 def database():
     """A new database for this test worker, built by running every migration."""
@@ -402,7 +428,7 @@ def database():
         sql.execute(text(f'CREATE DATABASE "{name}"'))
     server.dispose()
     os.environ["DB_NAME"] = name  # every app the tests build connects here
-    command.upgrade(Config(Path(src.config.__file__).resolve().parents[1] / "alembic.ini"), "head")
+    command.upgrade(alembic_config(), "head")
     engine = create_engine(database_url(), poolclass=NullPool)
     yield engine
     engine.dispose()
@@ -428,6 +454,12 @@ def clean_database(database, password_hash):
                              "VALUES (:id, :email, :hash, :role)"),
                         dict(id=uuid4(), email=f"{name}@smartoffice.test", hash=password_hash, role=role))
     return database
+
+
+@pytest.fixture
+def migrations(database):
+    """Alembic, pointed at this worker's database."""
+    return alembic_config()
 
 
 @pytest.fixture
