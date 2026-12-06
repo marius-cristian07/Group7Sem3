@@ -221,6 +221,15 @@ async def test_simulator_is_asked_about_at_most_two_desks_at_once(simulator, off
     assert simulator.most_reads_at_once == 2
 
 
+async def test_rejected_simulator_key_is_reported(alex, simulator, office):
+    simulator.reject_key()
+
+    await office.wait(seconds=1)
+
+    floor = await alex.desks()
+    assert (floor["monitoring"], floor["diagnostic"]) == ("degraded", "simulator authentication failed (401)")
+
+
 # Error history (manager only)
 
 
@@ -250,3 +259,10 @@ async def test_error_history_can_be_filtered_to_one_desk(manager, desk, simulato
     response = await manager.get("/api/errors?desk_id=desk-5")
 
     assert [e["error_code"] for e in response.json()["items"]] == [11]
+
+
+@pytest.mark.parametrize("limit", [0, 201])
+async def test_error_history_limit_must_be_between_1_and_200(manager, limit):
+    response = await manager.get(f"/api/errors?limit={limit}")
+
+    assert response.status_code == 422

@@ -90,6 +90,7 @@ class FakeSimulator:
         self.most_reads_at_once = 0
         self.garbled = set()         # desks whose replies fail validation
         self.not_found = set()       # desks that are listed but answer 404
+        self.key_rejected = False    # True: every request answers 401
 
     def set(self, desk_id, **changes):
         self.desks[desk_id] = replace(self.desks[desk_id], **changes)
@@ -103,6 +104,9 @@ class FakeSimulator:
     def answer_not_found(self, desk_id):
         self.not_found.add(desk_id)
 
+    def reject_key(self):
+        self.key_rejected = True
+
     def unplug(self, desk_id):
         self.unplugged = self.desks.pop(desk_id)
 
@@ -110,6 +114,8 @@ class FakeSimulator:
         self.desks[self.unplugged.desk_id] = self.unplugged
 
     async def list_desk_ids(self):
+        if self.key_rejected:
+            raise IntegrationError("simulator returned HTTP 401", 401)
         if not self.reachable:
             raise IntegrationError("simulator unavailable or invalid JSON")
         return list(self.desks)
@@ -120,6 +126,8 @@ class FakeSimulator:
         self.most_reads_at_once = max(self.most_reads_at_once, self.reading)
         try:
             await asyncio.sleep(0)  # let other reads start, as a real network call would
+            if self.key_rejected:
+                raise IntegrationError("simulator returned HTTP 401", 401)
             if not self.reachable:
                 raise IntegrationError("simulator unavailable or invalid JSON")
             if desk_id not in self.desks or desk_id in self.not_found:
@@ -174,6 +182,23 @@ class Office:
         await self.app.state.monitor.poll_once()
         await self.app.state.scheduling.tick()
         await self.app.state.control.poll_once()
+
+    async def dispatch_in_two_steps(self, between):
+        # PLUMBING: one pass of movement dispatch, stopped after the move is reserved
+        # and before it is sent, to run `between` there.
+        control = self.app.state.control
+        async with control.repository.transaction() as db:
+            ids = await db.active_ids()
+        reserved = [key for key in ids if await control.advance(key)]
+        await between()
+        for key in reserved:
+            await control._send_reserved(key)
+
+    async def set_role(self, name, role):
+        # PLUMBING: roles are changed in the database; there is no API for it.
+        async with self.app.state.database.sessions.begin() as session:
+            await session.execute(text("UPDATE users SET role = :role WHERE email = :email"),
+                                  {"role": role, "email": f"{name}@smartoffice.test"})
 
     async def register_pico(self):
         # PLUMBING: the one-off provisioning step for the shared mock Pico.
@@ -361,6 +386,7 @@ class Pico:
         self.showing = None
         self.confirmed = set()
         self.last_heartbeat = None
+        self.confirms = True  # False: the board fetches warnings but never confirms showing them
 
     async def request(self, method, route, json=None, token=PICO_TOKEN, device_id=PICO_ID):
         return await self.office.request(method, f"/api/pico/{device_id}/{route}", json=json,
@@ -387,7 +413,7 @@ class Pico:
         response = await self.request("GET", "events?first=true")
         items = response.json()["items"]
         self.showing = items[0] if items else None
-        if self.showing and self.showing["event_id"] not in self.confirmed:
+        if self.confirms and self.showing and self.showing["event_id"] not in self.confirmed:
             if (await self.respond("delivered")).status_code == 200:
                 self.confirmed.add(self.showing["event_id"])
         return self.showing

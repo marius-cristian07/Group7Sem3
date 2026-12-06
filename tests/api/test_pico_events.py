@@ -86,6 +86,15 @@ async def test_movement_warning_cannot_be_acknowledged_like_a_reminder(alex, cla
     assert response.status_code == 409
 
 
+async def test_pico_repeating_a_cancel_is_harmless(alex, claimed_desk, pico):
+    await alex.move(claimed_desk, 1000)
+    await pico.short_press()
+
+    response = await pico.respond("cancel")
+
+    assert response.status_code == 200
+
+
 # The operator: the most recent sign-in
 
 

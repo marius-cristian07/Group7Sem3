@@ -342,3 +342,61 @@ async def test_manager_authorises_an_overdue_return(manager, simulator, office, 
 
     assert set((await manager.results(run, "return")).values()) == {("completed", "observed_at_target")}
     assert all(simulator.height(d) == 720 for d in simulator.desks)
+
+
+async def test_window_starts_only_once_even_after_a_restart(manager, office):
+    await manager.save_schedule(weekdays=[3], start_local="10:01", end_local="10:03")
+    await office.wait(minutes=1, seconds=4)
+
+    await office.restart()
+    await office.wait(seconds=10)
+
+    assert len((await manager.get("/api/cleaning-runs")).json()["items"]) == 1
+
+
+async def test_editing_the_schedule_during_a_run_keeps_the_runs_return_height(manager, simulator, office):
+    schedule = await one_minute_schedule(manager)
+    await run_now(manager, schedule)
+    await office.wait(seconds=12)
+
+    await manager.save_schedule(schedule, start_local="18:00", end_local="18:01", return_mm=800)
+    await office.wait(minutes=1, seconds=20)
+
+    assert all(simulator.height(d) == 720 for d in simulator.desks)
+
+
+async def test_desk_claimed_and_released_during_the_window_is_not_returned(sam, manager, simulator, office):
+    run = await run_now(manager, await one_minute_schedule(manager))
+    await office.wait(seconds=12)
+
+    await sam.claim("desk-1")
+    await sam.release("desk-1")
+    await office.wait(minutes=1, seconds=20)
+
+    assert (await manager.results(run, "return"))["desk-1"] == ("skipped", "intervening_change")
+    assert simulator.height("desk-1") == 1150
+
+
+async def test_cancelling_a_raise_that_has_finished_is_too_late(manager, office):
+    run = await run_now(manager, await one_minute_schedule(manager))
+    await office.wait(seconds=12)
+    operation = (await manager.run(run))["operations"]["raise"]
+
+    response = await manager.post(f"/api/operations/{operation}/cancel")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "too_late_to_cancel"
+
+
+async def test_authorising_an_overdue_return_twice_returns_the_desks_once(manager, simulator, office, clock):
+    run = await run_now(manager, await one_minute_schedule(manager))
+    await office.wait(seconds=12)
+    await office.stop()
+    clock.advance(minutes=2)
+    await office.start()
+
+    await manager.post(f"/api/cleaning-runs/{run}/return")
+    await manager.post(f"/api/cleaning-runs/{run}/return")
+    await office.wait(seconds=12)
+
+    assert len([move for move in simulator.moves if move[1] == 720]) == len(simulator.desks)

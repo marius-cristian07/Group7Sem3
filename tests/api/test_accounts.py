@@ -99,6 +99,26 @@ async def test_session_cookie_is_secure_over_https(office):
     assert "; secure" in response.headers["set-cookie"].lower()
 
 
+async def test_session_cookie_lasts_eight_hours(office):
+    response = await office.browser("alex").sign_in()
+
+    assert "max-age=28800" in response.headers["set-cookie"].lower()
+
+
+async def test_signing_out_needs_the_csrf_token(alex):
+    response = await alex.request("POST", "/api/auth/logout", csrf=False)
+
+    assert response.status_code == 403
+
+
+async def test_role_change_takes_effect_on_the_next_request(manager, office):
+    await office.set_role("manager", "employee")
+
+    response = await manager.get("/api/errors")
+
+    assert response.status_code == 403
+
+
 async def test_tampered_session_cookie_is_rejected(alex):
     alex.cookie = alex.cookie[:-4] + ("AAAA" if not alex.cookie.endswith("AAAA") else "BBBB")
 

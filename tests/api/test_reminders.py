@@ -157,3 +157,56 @@ async def test_sitting_time_keeps_counting_across_a_backend_restart(alex, sittin
     await office.wait(seconds=30)
 
     assert pico.showing["kind"] == "sitting_reminder"
+
+
+@pytest.mark.parametrize("changes", [
+    pytest.param({"speed_mm_s": 30}, id="moving"),
+    pytest.param({"anti_collision": True}, id="error"),
+    pytest.param({"source_status": "Calibrating"}, id="unknown status"),
+])
+async def test_reminder_is_cleared_when_the_desk_stops_reading_as_seated(alex, sitting_desk, pico, simulator, office,
+                                                                         changes):
+    await office.wait(seconds=70)
+
+    simulator.set(sitting_desk, **changes)
+    await office.wait(seconds=1)
+
+    assert await pico.look() is None
+
+
+async def test_reminder_is_cleared_when_the_desk_goes_offline(alex, sitting_desk, pico, simulator, office):
+    await office.wait(seconds=70)
+
+    simulator.unplug(sitting_desk)
+    await office.wait(seconds=1)
+
+    assert await pico.look() is None
+
+
+async def test_reminder_is_cleared_when_the_desk_data_turns_stale(alex, sitting_desk, pico, simulator, office):
+    await office.wait(seconds=70)
+
+    simulator.reachable = False
+    await office.wait(seconds=6)
+
+    assert await pico.look() is None
+
+
+async def test_answering_a_cleared_reminder_is_refused(alex, sitting_desk, pico, simulator, office):
+    await office.wait(seconds=70)
+    await pico.look()
+    simulator.set(sitting_desk, height_mm=1100)
+    await office.wait(seconds=1)
+
+    response = await pico.respond("snooze")
+
+    assert response.status_code == 409
+
+
+async def test_snoozed_reminder_cannot_then_be_acknowledged(alex, sitting_desk, pico, office):
+    await office.wait(seconds=70)
+    await pico.long_press()
+
+    response = await pico.respond("acknowledge")
+
+    assert response.status_code == 409

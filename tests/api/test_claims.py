@@ -124,3 +124,35 @@ async def test_claiming_an_unknown_desk_is_not_found(alex):
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "unknown_desk"
+
+
+async def test_others_do_not_see_who_claimed_a_desk(sam, alex, claimed_desk):
+    view = await sam.desk(claimed_desk)
+
+    assert {"user_id", "claimant", "email", "claim_id", "sit_mm"}.isdisjoint(view)
+
+
+async def test_releasing_a_desk_twice_is_refused(alex, claimed_desk):
+    await alex.release(claimed_desk)
+
+    response = await alex.release(claimed_desk)
+
+    assert response.status_code == 403
+
+
+async def test_desk_with_stale_data_cannot_be_claimed(alex, desk, simulator, office):
+    simulator.reachable = False
+    await office.wait(seconds=5)
+
+    response = await alex.claim(desk)
+
+    assert response.status_code == 409
+
+
+async def test_desk_with_an_unrecognised_status_cannot_be_claimed(alex, desk, simulator, office):
+    simulator.set(desk, source_status="Calibrating")
+    await office.wait(seconds=1)
+
+    response = await alex.claim(desk)
+
+    assert response.status_code == 409

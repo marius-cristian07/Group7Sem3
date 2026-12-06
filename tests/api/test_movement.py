@@ -114,6 +114,41 @@ async def test_move_is_never_sent_if_the_dashboard_never_shows_the_warning(alex,
     assert simulator.moves == []
 
 
+async def test_move_is_never_sent_if_the_pico_never_shows_the_warning(alex, claimed_desk, pico, simulator, office):
+    pico.confirms = False
+    command = await start_move(alex, claimed_desk)
+
+    await office.wait(seconds=30)
+
+    status = await alex.command(command)
+    assert (status["state"], status["reason"]) == ("blocked", "receipt_timeout")
+    assert simulator.moves == []
+
+
+async def test_confirming_the_warning_again_does_not_extend_the_countdown(alex, claimed_desk, office):
+    command = await start_move(alex, claimed_desk)
+    await office.wait(seconds=1)
+    deadline = (await alex.command(command))["cancel_until"]
+    warning, = alex.warnings
+    await office.wait(seconds=3)
+
+    await alex.post(f"/api/events/{warning['event_id']}/delivered",
+                    {"console_id": alex.console_id, "command_id": command})
+
+    assert (await alex.command(command))["cancel_until"] == deadline
+
+
+async def test_dashboard_confirming_a_warning_for_another_command_is_refused(alex, claimed_desk, office):
+    await start_move(alex, claimed_desk)
+    await office.wait(seconds=1)
+    warning, = alex.warnings
+
+    response = await alex.post(f"/api/events/{warning['event_id']}/delivered",
+                               {"console_id": alex.console_id, "command_id": str(uuid4())})
+
+    assert response.status_code == 403
+
+
 async def test_move_is_blocked_when_no_pico_is_connected(alex, claimed_desk, pico, office):
     pico.unplug()
     await office.wait(seconds=6)
@@ -282,6 +317,70 @@ async def test_collision_while_moving_fails_the_command(alex, claimed_desk, simu
 
     status = await alex.command(command)
     assert (status["state"], status["reason"]) == ("failed", "observed_collision")
+
+
+async def test_move_that_does_not_settle_within_35_seconds_becomes_uncertain(alex, claimed_desk, simulator, office):
+    simulator.moves_instantly = False  # the desk never reaches the target
+    command = await start_move(alex, claimed_desk)
+    await office.wait(seconds=11)
+
+    await office.wait(seconds=36)
+
+    status = await alex.command(command)
+    assert (status["state"], status["reason"]) == ("uncertain", "settle_timeout")
+
+
+async def test_losing_sight_of_a_moving_desk_makes_the_move_uncertain(alex, claimed_desk, simulator, office):
+    simulator.moves_instantly = False
+    command = await start_move(alex, claimed_desk)
+    await office.wait(seconds=11)
+    simulator.set(claimed_desk, height_mm=800, speed_mm_s=30)
+    await office.wait(seconds=1)
+
+    simulator.reachable = False
+    await office.wait(seconds=6)
+
+    status = await alex.command(command)
+    assert (status["state"], status["reason"]) == ("uncertain", "observations_interrupted")
+
+
+async def test_reading_that_started_before_the_move_was_accepted_does_not_complete_it(alex, claimed_desk, simulator,
+                                                                                     office):
+    simulator.moves_instantly = False
+    command = await start_move(alex, claimed_desk)
+    await office.wait(seconds=11)  # the move was accepted during this last second
+    simulator.set(claimed_desk, height_mm=1000)
+
+    await office.run_background_loops()  # a reading taken at the same moment as the acceptance
+
+    assert (await alex.command(command))["state"] == "moving"
+
+
+@pytest.mark.parametrize("cancel_first", [True, False], ids=["cancel first", "dispatch first"])
+async def test_cancel_at_the_moment_the_countdown_ends_sends_at_most_once(alex, claimed_desk, simulator, office,
+                                                                         clock, cancel_first):
+    command = await start_move(alex, claimed_desk)
+    await office.wait(seconds=10)
+    clock.advance(seconds=1)  # the countdown has just ended
+
+    cancel, dispatch = alex.cancel(command), office.run_background_loops()
+    results = await asyncio.gather(*((cancel, dispatch) if cancel_first else (dispatch, cancel)))
+    cancelled = results[0 if cancel_first else 1]
+
+    assert (cancelled.status_code, len(simulator.moves)) in ((200, 0), (409, 1))
+
+
+async def test_closing_the_dashboard_after_the_move_is_reserved_still_blocks_it(alex, claimed_desk, simulator,
+                                                                               office, clock):
+    command = await start_move(alex, claimed_desk)
+    await office.wait(seconds=10)
+    clock.advance(seconds=1)
+
+    await office.dispatch_in_two_steps(between=alex.close_dashboard)
+
+    status = await alex.command(command)
+    assert (status["state"], status["reason"]) == ("blocked", "console_unavailable")
+    assert simulator.moves == []
 
 
 # One move per request and per desk
