@@ -84,8 +84,31 @@ it('shows managers the desk ID and historical errors', () => {
   const errors = { data: [{generation:1, source_time_s:120, error_code:93, first_observed_at:data.last_seen_at}] }
   act(() => root.render(<DeskDetail desk={data} manager errors={errors} />))
   expect(host.querySelector('dl').textContent).toContain('Desk IDa')
-  expect(host.querySelector('li').textContent).toContain('E93')
+  expect(host.querySelector('li').textContent).toContain('source 120 s, generation 1')
+  expect(host.querySelector('li').textContent).not.toContain('E93')
   expect(host.textContent).not.toContain('Reading history')
+})
+
+it.each([
+  {holds: true, name: 'sees the My desk controls while holding a desk'},
+  {holds: false, name: 'sees no My desk controls without a desk'},
+])('a manager $name', async ({holds}) => {
+  // Given a manager who does or does not hold a desk
+  vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:[{...data, status:'seated', claimed:holds, claimed_by_me:holds}],
+    monitoring:'online'})
+  vi.spyOn(api, 'fetchErrors').mockResolvedValue([])
+  vi.spyOn(api, 'api').mockResolvedValue({items:[], sit_mm:720, stand_mm:1150, sit_limit_min:45})
+
+  // When the dashboard opens
+  await act(async () => root.render(<Dashboard session={{role:'manager'}} />))
+
+  // Then the My desk section with Stand and Sit shows only when they hold one
+  const section = host.querySelector('[aria-labelledby="my-desk-title"]')
+  expect(section !== null).toBe(holds)
+  if (holds) {
+    const labels = [...section.querySelectorAll('button.preset')].map(b => b.textContent)
+    expect(labels).toEqual(['Stand 1150 mm', 'Sit 720 mm'])
+  }
 })
 
 it('shows employees a friendly name even before discovery resolves the desk name', async () => {

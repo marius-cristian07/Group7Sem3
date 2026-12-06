@@ -74,7 +74,7 @@ export function DeskDetail({ desk, errors, manager, children }) {
         {errors.failed && <p role="status" className="tone-warning-text">Error history is unavailable. Retrying.</p>}
         {errors.data ? (errors.data.length ? <ul>{errors.data.map(e =>
             <li key={[e.generation, e.source_time_s, e.error_code].join('/')}>
-              <strong>E{e.error_code}</strong> <Timestamp value={e.first_observed_at} />
+              <Timestamp value={e.first_observed_at} />
               <span className="meta">source {e.source_time_s} s, generation {e.generation}</span>
             </li>)}</ul> : <p>No recorded errors.</p>)
           : !errors.failed && <p className="meta">Loading error history…</p>}
@@ -110,10 +110,8 @@ function deviceLabel(desk, failed) {
 function Facts({ desks, floor }) {
   const device = desks[0]
   const deviceDown = device && (!device.warning_device || floor.failed || !device.warning_device_online)
-  const live = !floor.failed && floor.data?.monitoring !== 'degraded'
   return <ul className="facts">
     {device && <li aria-label="Warning device" className={deviceDown ? 'tag tone-warning' : ''}>{deviceLabel(device, floor.failed)}</li>}
-    <li className={live ? '' : 'tag tone-warning'}>{live ? 'Monitoring live' : 'Monitoring interrupted'}</li>
   </ul>
 }
 
@@ -123,19 +121,26 @@ function floorHeadline(floor, desks) {
   return null
 }
 
-function ManagerHero({ desks, floor, inspect }) {
+function ManagerHero({ desks, floor, inspect, mine, session, refresh, command, presets }) {
   const attention = desks.filter(needsAttention)
   return <section className="hero on-ink" aria-labelledby="headline"><div className="wrap hero-grid">
-    <div>
+    <div className="hero-summary">
       <h1 id="headline">{floorHeadline(floor, desks) ?? (attention.length
         ? `${attention.length} of ${desks.length} desks need attention`
         : `All ${desks.length} desks are reporting normally`)}</h1>
       {desks.length > 0 && <Facts desks={desks} floor={floor} />}
+      {attention.length > 0 && <ul className="attention" aria-label="Desks needing attention">
+        {attention.map(d => <li key={d.desk_id}><button type="button" className="row-link" onClick={() => inspect(d.desk_id)}>
+          <span>{deskName(d)}</span><StatusTag status={d.active_fault ? 'error' : d.status} /></button></li>)}
+      </ul>}
     </div>
-    {attention.length > 0 && <ul className="attention" aria-label="Desks needing attention">
-      {attention.map(d => <li key={d.desk_id}><button type="button" className="row-link" onClick={() => inspect(d.desk_id)}>
-        <span>{deskName(d)}</span><StatusTag status={d.active_fault ? 'error' : d.status} /></button></li>)}
-    </ul>}
+    {mine && <section className="my-desk" aria-labelledby="my-desk-title">
+      <h2 id="my-desk-title">My desk</h2>
+      <p className="hero-reading"><strong>{deskName(mine)}</strong> <span className="figure">{mine.height_mm ?? '—'}</span> mm <StatusTag status={mine.status} /></p>
+      <MovementPanel key={'move-' + mine.desk_id} desk={mine} manager={false} token={session.csrf_token}
+        command={command} refresh={refresh} presets={presets} />
+      <Ownership desk={mine} session={session} refresh={refresh} />
+    </section>}
   </div></section>
 }
 
@@ -146,8 +151,6 @@ function EmployeeHero({ desks, floor, mine, session, refresh, command, presets }
       <h1 id="headline">{floorHeadline(floor, desks) ?? (free
         ? `${free} of ${desks.length} desks are free`
         : 'Every desk is taken right now')}</h1>
-      {desks.length > 0 && <p className="lead">{free ? 'Pick one on the floor plan to claim it for today.'
-        : 'Check back when someone releases theirs.'}</p>}
     </div></section>
   }
   return <section className="hero on-ink" aria-labelledby="headline"><div className="wrap hero-grid mine">
@@ -174,8 +177,8 @@ export function Dashboard({ session, onLogout }) {
   const desks = floor.data?.items ?? []
   const mine = desks.find(d => d.claimed_by_me)
   const desk = desks.find(d => d.desk_id === selected) ?? (manager ? null : mine) ?? desks[0]
-  const commandDesk = manager ? desk : mine
-  const command = useRefresh(loadCommand, commandDesk?.latest_command_id, revision)
+  const myCommand = useRefresh(loadCommand, mine?.latest_command_id, revision)
+  const reviewCommand = useRefresh(loadCommand, manager ? desk?.latest_command_id : null, revision)
   const errors = useRefresh(fetchErrors, manager ? desk?.desk_id : null)
   const degraded = floor.data && (floor.failed || floor.data.monitoring === 'degraded')
   function inspect(id) {
@@ -187,9 +190,10 @@ export function Dashboard({ session, onLogout }) {
       <DashboardHeader token={session.csrf_token} onLogout={onLogout} />
       <EventPanel session={session} desks={desks} />
       <main>
-        {manager ? <ManagerHero desks={desks} floor={floor} inspect={inspect} />
+        {manager ? <ManagerHero desks={desks} floor={floor} inspect={inspect} mine={mine} session={session}
+            refresh={refresh} command={myCommand} presets={prefs.values} />
           : <EmployeeHero desks={desks} floor={floor} mine={mine} session={session} refresh={refresh}
-              command={command} presets={prefs.values} />}
+              command={myCommand} presets={prefs.values} />}
         {degraded && <p role="status" className="band notice"><span className="wrap">
           <strong>{floor.failed ? 'Connection lost.' : 'Monitoring interrupted.'}</strong>{' '}
           {floor.data?.diagnostic || 'Showing the last readings received.'}</span></p>}
@@ -209,18 +213,20 @@ export function Dashboard({ session, onLogout }) {
             {manager && desk && <DeskDetail desk={desk} manager errors={errors}>
               <Ownership key={desk.desk_id} desk={desk} session={session} refresh={refresh} />
               <MovementPanel key={'move-' + desk.desk_id} desk={desk} manager token={session.csrf_token}
-                command={command} refresh={refresh} />
+                command={reviewCommand} refresh={refresh} />
             </DeskDetail>}
           </div>
           </div>
         </section>}
-        {manager && <section className="band ops" aria-label="Operations"><div className="wrap ops-grid">
-          <OperationResults desks={desks} token={session.csrf_token} selected={runId} setSelected={setRunId} />
+        {manager && <section className="band cleaning-band" aria-label="Cleaning"><div className="wrap">
           <CleaningPanel setSelected={setRunId} token={session.csrf_token} />
         </div></section>}
         <section className="band settings" aria-label="Settings"><div className="wrap">
           <AccountPanel session={session} refresh={refresh} prefs={prefs} />
         </div></section>
+        {manager && <section className="band runs-band" aria-label="Recent moves"><div className="wrap">
+          <OperationResults desks={desks} token={session.csrf_token} selected={runId} setSelected={setRunId} />
+        </div></section>}
       </main>
     </>
   )

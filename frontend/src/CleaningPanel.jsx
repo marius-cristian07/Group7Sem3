@@ -41,6 +41,7 @@ export default function CleaningPanel({token, setSelected}) {
       if (result?.run_id) setSelected(result.run_id)
       if (result?.schedule_id) setEditing(result.schedule_id)
       if (method === 'DELETE') field('active', false)
+      if (method === 'PUT' && body?.active) field('active', true)
       refresh(r=>r+1)
     } catch(e) {setError(e.message)}
     finally {setBusy(false)}
@@ -53,17 +54,21 @@ export default function CleaningPanel({token, setSelected}) {
     <p className="meta">{!schedules ? (error ? null : 'Loading schedules…') : list.length
       ? list.filter(s=>s.active).length + ' of ' + list.length + ' active. Times are Copenhagen time.'
       : 'None yet. A schedule raises every desk for the cleaners and returns it afterwards.'}</p>
-    {list.length > 0 && <label>Schedule <select value={editing} onChange={e=>{
+    {list.length > 0 && <div className="schedule-pick"><label>Schedule <select value={editing} onChange={e=>{
       const s=list.find(row=>row.schedule_id===e.target.value)
       setEditing(e.target.value)
       if (s) {const {schedule_id,preview,...settings}=s; setForm({...settings, scope:{all:true}})} else setForm(initial)
     }}><option value="">New schedule</option>{list.map(s=><option key={s.schedule_id} value={s.schedule_id}>
       {s.scope.zone || 'All desks'} · {s.start_local}–{s.end_local} · {s.weekdays.map(d=>days[d-1]).join(', ')}{s.active?'':' (disabled)'}
-    </option>)}</select></label>}
-    {editing && <div className="schedule-actions">
-      <button disabled={!!busy} aria-busy={busy==='cleaning-runsPOST'} onClick={()=>send('cleaning-runs',{schedule_id:editing},'POST',true)}>Run now</button>
-      <button className="cancel" disabled={!!busy || !current?.active} aria-busy={busy==='schedules/'+editing+'DELETE'}
-        onClick={()=>send('schedules/'+editing,undefined,'DELETE')}>Disable schedule</button></div>}
+    </option>)}</select></label>
+      {current && (current.active
+        ? <button className="cancel" disabled={!!busy} aria-busy={busy==='schedules/'+editing+'DELETE'}
+            onClick={()=>send('schedules/'+editing,undefined,'DELETE')}>Disable schedule</button>
+        : <button disabled={!!busy} aria-busy={busy==='schedules/'+editing+'PUT'} onClick={()=>{
+            const {schedule_id,preview,...settings}=current
+            send('schedules/'+editing,{...settings,scope:{all:true},active:true},'PUT')
+          }}>Enable schedule</button>)}
+    </div>}
     <section className="schedule-edit" aria-label={editing ? 'Edit schedule' : 'New schedule'}>
       <h3>{editing ? 'Edit schedule' : 'New schedule'}</h3>
       <form key={editing} className="schedule-form" onSubmit={e=>{e.preventDefault(); send(save[0],form,save[1])}}>
@@ -71,10 +76,9 @@ export default function CleaningPanel({token, setSelected}) {
           onChange={e=>field('weekdays',e.target.checked?[...form.weekdays,i+1].sort():form.weekdays.filter(x=>x!==i+1))}/>{d}</label>)}</fieldset>
         {[['start_local','Starts'],['end_local','Ends']].map(([key,label])=><label key={key}>{label} <input required type="time" value={form[key]} onChange={e=>field(key,e.target.value)}/></label>)}
         {[['raise_mm','Raise to (mm)'],['return_mm','Return to (mm)']].map(([key,label])=><label key={key}>{label} <input required type="number" min="680" max="1320" value={form[key]} onChange={e=>field(key,e.target.valueAsNumber || '')}/></label>)}
-        <label className="check"><input type="checkbox" checked={form.active} onChange={e=>field('active',e.target.checked)}/> Enabled</label>
+        <button disabled={!!busy || !preview} aria-busy={busy===save[0]+save[1]}>Save schedule</button>
         <p className="preview">{preview ? 'Next: '+stamp(preview.start_utc)+' – '+stamp(preview.end_utc)+(preview.adjustment?' ('+preview.adjustment+')':'')
           : <span className="tone-warning-text">Choose at least one day, valid times and heights.</span>}</p>
-        <button disabled={!!busy || !preview} aria-busy={busy===save[0]+save[1]}>Save schedule</button>
       </form>
     </section>
     {error && <p role="alert">{error}</p>}

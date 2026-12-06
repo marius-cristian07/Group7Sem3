@@ -37,7 +37,7 @@ export default function OperationResults({desks, token, selected, setSelected}) 
     finally {setBusy(false)}
   }
   return <section className="runs" aria-label="Operation results">
-    <header className="section-head"><h2>Recent runs</h2>
+    <header className="section-head"><h2>Recent moves</h2>
       {runs?.length > 1 && <select aria-label="View run" value={selected || detail?.run_id || ''} onChange={e=>setSelected(e.target.value)}>
         {runs.map(r=><option key={r.run_id} value={r.run_id}>{stamp(r.start_at)} · {r.run_id.slice(0,8)}</option>)}</select>}
     </header>

@@ -60,9 +60,10 @@ export default function MovementPanel({desk, manager, token, command, refresh, p
       </form>
     </>}
     {command.failed && <p role="alert">Command status unavailable.</p>}
-    {current && <><p role="status" className={'command tag tone-' + (tones[current.state] ?? 'plain')}>
-      {labels[current.state]}{current.state !== 'completed' && <> · {current.target_mm} mm
-      {current.reason && <> · {current.reason.replaceAll('_',' ')}</>}</>}</p>
+    {current && <>{['blocked', 'failed', 'uncertain'].includes(current.state) &&
+      <p role="status" className={'command tag tone-' + tones[current.state]}>
+      {labels[current.state]} · {current.target_mm} mm
+      {current.reason && <> · {current.reason.replaceAll('_',' ')}</>}</p>}
       {current.state === 'blocked' && current.reason === 'receipt_timeout' &&
         <p className="meta">Desk device receipt {current.pico_receipt_at ? 'confirmed' : 'missing'}. Visible dashboard receipt {current.dashboard_receipt_at ? 'confirmed' : 'missing'}.</p>}
       {['warning','countdown'].includes(current.state) &&
