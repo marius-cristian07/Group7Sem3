@@ -4,12 +4,13 @@ import { api, requestId } from './api'
 const initial = {scope:{all:true}, timezone:'Europe/Copenhagen', weekdays:[1,2,3,4,5],
   start_local:'18:00', end_local:'06:00', raise_mm:1150, return_mm:720, active:true}
 const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
-export const stamp = value => value ? new Date(value).toLocaleString('en-GB',{timeZone:'Europe/Copenhagen'}) : '—'
+export const stamp = value => value ? new Date(value).toLocaleString('en-GB',{timeZone:'Europe/Copenhagen',
+  weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : '—'
 
 export default function CleaningPanel({token, setSelected}) {
   const [form,setForm] = useState(initial)
   const [editing,setEditing] = useState('')
-  const [schedules,setSchedules] = useState([])
+  const [schedules,setSchedules] = useState(null)
   const [preview,setPreview] = useState(null)
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
@@ -28,7 +29,7 @@ export default function CleaningPanel({token, setSelected}) {
     return ()=>{clearTimeout(timer); controller.abort()}
   },[form,token])
   async function send(path,body,method='POST',idempotent=false) {
-    setBusy(true); setError('')
+    setBusy(path+method); setError('')
     const fingerprint=JSON.stringify([path,body])
     try {
       if (idempotent) {
@@ -44,26 +45,38 @@ export default function CleaningPanel({token, setSelected}) {
     } catch(e) {setError(e.message)}
     finally {setBusy(false)}
   }
-  return <article className="cleaning" aria-label="Cleaning schedules">
-    <h2>Cleaning schedules</h2>
-    <label>Schedule <select value={editing} onChange={e=>{
-      const s=schedules.find(row=>row.schedule_id===e.target.value)
+  const list = schedules ?? []
+  const current = list.find(s=>s.schedule_id===editing)
+  const save = editing ? ['schedules/'+editing,'PUT'] : ['schedules','POST']
+  return <section className="cleaning" aria-label="Cleaning schedules">
+    <header className="section-head"><h2>Cleaning schedules</h2></header>
+    <p className="meta">{!schedules ? (error ? null : 'Loading schedules…') : list.length
+      ? list.filter(s=>s.active).length + ' of ' + list.length + ' active. Times are Copenhagen time.'
+      : 'None yet. A schedule raises every desk for the cleaners and returns it afterwards.'}</p>
+    {list.length > 0 && <label>Schedule <select value={editing} onChange={e=>{
+      const s=list.find(row=>row.schedule_id===e.target.value)
       setEditing(e.target.value)
       if (s) {const {schedule_id,preview,...settings}=s; setForm({...settings, scope:{all:true}})} else setForm(initial)
-    }}><option value="">New schedule</option>{schedules.map(s=><option key={s.schedule_id} value={s.schedule_id}>
+    }}><option value="">New schedule</option>{list.map(s=><option key={s.schedule_id} value={s.schedule_id}>
       {s.scope.zone || 'All desks'} · {s.start_local}–{s.end_local} · {s.weekdays.map(d=>days[d-1]).join(', ')}{s.active?'':' (disabled)'}
-    </option>)}</select></label>
-    <form onSubmit={e=>{e.preventDefault(); send(editing?'schedules/'+editing:'schedules',form,editing?'PUT':'POST')}}>
-      <fieldset><legend>Weekdays</legend>{days.map((d,i)=><label key={d}><input type="checkbox" checked={form.weekdays.includes(i+1)}
-        onChange={e=>field('weekdays',e.target.checked?[...form.weekdays,i+1].sort():form.weekdays.filter(x=>x!==i+1))}/>{d} </label>)}</fieldset>
-      {[['start_local','Start'],['end_local','End']].map(([key,label])=><label key={key}>{label} (Copenhagen) <input required type="time" value={form[key]} onChange={e=>field(key,e.target.value)}/></label>)}
-      {[['raise_mm','Raise'],['return_mm','Return']].map(([key,label])=><label key={key}>{label} height (mm) <input required type="number" min="680" max="1320" value={form[key]} onChange={e=>field(key,e.target.valueAsNumber || '')}/></label>)}
-      <label><input type="checkbox" checked={form.active} onChange={e=>field('active',e.target.checked)}/> Enabled</label>
-      <p>{preview ? 'Next window (Copenhagen) '+stamp(preview.start_utc)+' – '+stamp(preview.end_utc)+(preview.adjustment?' · '+preview.adjustment:'') : 'Choose valid weekdays, times and heights.'}</p>
-      <button disabled={busy || !preview}>Save schedule</button>
-    </form>
-    {editing && <div className="schedule-actions"><button disabled={busy} onClick={()=>send('cleaning-runs',{schedule_id:editing},'POST',true)}>Run now</button>
-      <button className="secondary" disabled={busy || !schedules.find(s=>s.schedule_id===editing)?.active} onClick={()=>send('schedules/'+editing,undefined,'DELETE')}>Disable schedule</button></div>}
+    </option>)}</select></label>}
+    {editing && <div className="schedule-actions">
+      <button disabled={!!busy} aria-busy={busy==='cleaning-runsPOST'} onClick={()=>send('cleaning-runs',{schedule_id:editing},'POST',true)}>Run now</button>
+      <button className="cancel" disabled={!!busy || !current?.active} aria-busy={busy==='schedules/'+editing+'DELETE'}
+        onClick={()=>send('schedules/'+editing,undefined,'DELETE')}>Disable schedule</button></div>}
+    <details className="disclose" key={editing}>
+      <summary>{editing ? 'Edit this schedule' : 'New schedule'}</summary>
+      <form className="schedule-form" onSubmit={e=>{e.preventDefault(); send(save[0],form,save[1])}}>
+        <fieldset className="days"><legend>Days</legend>{days.map((d,i)=><label key={d} className="day"><input type="checkbox" checked={form.weekdays.includes(i+1)}
+          onChange={e=>field('weekdays',e.target.checked?[...form.weekdays,i+1].sort():form.weekdays.filter(x=>x!==i+1))}/>{d}</label>)}</fieldset>
+        {[['start_local','Starts'],['end_local','Ends']].map(([key,label])=><label key={key}>{label} <input required type="time" value={form[key]} onChange={e=>field(key,e.target.value)}/></label>)}
+        {[['raise_mm','Raise to (mm)'],['return_mm','Return to (mm)']].map(([key,label])=><label key={key}>{label} <input required type="number" min="680" max="1320" value={form[key]} onChange={e=>field(key,e.target.valueAsNumber || '')}/></label>)}
+        <label className="check"><input type="checkbox" checked={form.active} onChange={e=>field('active',e.target.checked)}/> Enabled</label>
+        <p className="preview">{preview ? 'Next: '+stamp(preview.start_utc)+' – '+stamp(preview.end_utc)+(preview.adjustment?' ('+preview.adjustment+')':'')
+          : <span className="tone-warning-text">Choose at least one day, valid times and heights.</span>}</p>
+        <button disabled={!!busy || !preview} aria-busy={busy===save[0]+save[1]}>Save schedule</button>
+      </form>
+    </details>
     {error && <p role="alert">{error}</p>}
-  </article>
+  </section>
 }

@@ -9,20 +9,23 @@ const labels = {
   failed:'Movement failed', uncertain:'Movement outcome uncertain. Manager review required.',
   reviewed:'Reviewed by a manager', no_op:'Already at target',
 }
+const tones = {
+  warning:'info', countdown:'info', dispatch_reserved:'info', moving:'info', completed:'success', no_op:'success',
+  reviewed:'success', cancelled:'plain', blocked:'danger', failed:'danger', uncertain:'warning',
+}
 
-export default function MovementPanel({desk, manager, token, command, refresh}) {
+export default function MovementPanel({desk, manager, token, command, refresh, presets}) {
   const [target, setTarget] = useState('')
   const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(null)
   const [message, setMessage] = useState('')
   const retry = useRef(null)
   const current = command.data
-  async function submit(action) {
-    setBusy(true)
+  async function submit(action, height) {
+    setBusy(action === 'move' ? height : action)
     setMessage('')
     try {
       if (action === 'move') {
-        const height = Number(target)
         if (retry.current?.height !== height) retry.current = {height, id:requestId()}
         await api('desks/' + encodeURIComponent(desk.desk_id) + '/move', {method:'POST', token,
           body:{target_mm:height, client_request_id:retry.current.id}})
@@ -33,34 +36,46 @@ export default function MovementPanel({desk, manager, token, command, refresh}) 
       }
       refresh()
     } catch (e) { setMessage(e.message) }
-    finally { setBusy(false) }
+    finally { setBusy(null) }
   }
   if (manager && current?.state !== 'uncertain') return null
   const heading = manager ? 'Movement review' : 'Desk movement'
-  return <section className="movement" aria-label={heading}><h3>{heading}</h3>
+  const locked = busy !== null || !desk.warning_device || !desk.actionable || active.includes(current?.state)
+  const hasPresets = Number.isFinite(presets?.sit_mm) && Number.isFinite(presets?.stand_mm)
+  const suggest = desk.status === 'seated' ? 'stand' : desk.status === 'standing' ? 'sit' : null
+  return <section className="movement" aria-label={heading}>
+    {manager && <h3>{heading}</h3>}
     {!manager && <>
-      <p>{desk.warning_device === 'physical' ? 'Physical Pico warning. Tap its button to cancel during the countdown.'
-        : desk.warning_device === 'mock' ? 'Simulated Pico warning. Use the dashboard to cancel this desk.'
-        : 'Connect a warning device to this desk before requesting movement.'}</p>
-      <form onSubmit={e => {e.preventDefault(); submit('move')}}>
-        <label>Target height (mm) <input type="number" step="1" min={desk.min_mm} max={desk.max_mm}
-          required value={target} onChange={e => setTarget(e.target.value)} /></label>{' '}
-        <button disabled={busy || !desk.warning_device || !desk.actionable || active.includes(current?.state)}>Request movement</button>
-      </form>
+      {!desk.warning_device && <p className="tag tone-warning">No warning device is connected, so this desk cannot move.</p>}
+      {hasPresets && <div className="presets">
+        {[['stand', 'Stand', presets.stand_mm], ['sit', 'Sit', presets.sit_mm]].map(([key, label, mm]) =>
+          <button key={key} type="button" className={suggest === key ? 'preset' : 'preset secondary'} disabled={locked}
+            aria-busy={busy === mm} onClick={() => submit('move', mm)}>
+            {label} <span className="preset-mm">{mm} mm</span></button>)}
+      </div>}
+      <details className="disclose" open={!hasPresets}>
+        <summary>Other height</summary>
+        <form onSubmit={e => {e.preventDefault(); submit('move', Number(target))}}>
+          <label>Target height (mm) <input type="number" step="1" min={desk.min_mm} max={desk.max_mm}
+            required value={target} onChange={e => setTarget(e.target.value)} /></label>
+          <button disabled={locked} aria-busy={busy !== null && busy === Number(target)}>Move</button>
+        </form>
+      </details>
     </>}
     {command.failed && <p role="alert">Command status unavailable.</p>}
-    {current && <><p role="status">{labels[current.state]} · {current.target_mm} mm
+    {current && <><p role="status" className={'command tag tone-' + (tones[current.state] ?? 'plain')}>
+      {labels[current.state]} · {current.target_mm} mm
       {current.reason && <> · {current.reason.replaceAll('_',' ')}</>}</p>
-      {['warning','blocked'].includes(current.state) && (current.state === 'warning' || current.reason === 'receipt_timeout') &&
-        <p>Desk device receipt {current.pico_receipt_at ? 'confirmed' : 'missing'}. Visible dashboard receipt {current.dashboard_receipt_at ? 'confirmed' : 'missing'}.</p>}
+      {current.state === 'blocked' && current.reason === 'receipt_timeout' &&
+        <p className="meta">Desk device receipt {current.pico_receipt_at ? 'confirmed' : 'missing'}. Visible dashboard receipt {current.dashboard_receipt_at ? 'confirmed' : 'missing'}.</p>}
       {['warning','countdown'].includes(current.state) &&
-        <button className="cancel" disabled={busy} onClick={() => submit('cancel')}>Cancel requested movement</button>}
+        <button className="cancel" disabled={busy !== null} aria-busy={busy === 'cancel'} onClick={() => submit('cancel')}>Cancel move</button>}
       {current.state === 'uncertain' && manager && <>
         <p>First stable observation: {current.stable_mm ?? '—'} mm at {current.stable_since || '—'}.
           Latest: {current.observed_mm ?? '—'} mm at {current.observed_at || '—'} ({current.observed_status}).</p>
-        <ul>{current.history.map(h => <li key={h.id}>{h.at} · {h.state} {h.reason?.replaceAll('_',' ')}</li>)}</ul>
-        <label>Review note <input maxLength="1000" value={note} onChange={e => setNote(e.target.value)} /></label>{' '}
-        <button disabled={busy || !note.trim()} onClick={() => submit('reconcile')}>Reconcile movement</button>
+        <ul className="meta">{current.history.map(h => <li key={h.id}>{h.at} · {h.state} {h.reason?.replaceAll('_',' ')}</li>)}</ul>
+        <label>Review note <input maxLength="1000" value={note} onChange={e => setNote(e.target.value)} /></label>
+        <button disabled={busy !== null || !note.trim()} aria-busy={busy === 'reconcile'} onClick={() => submit('reconcile')}>Reconcile movement</button>
       </>}
     </>}
     {message && <p role="alert">{message}</p>}

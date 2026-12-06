@@ -66,12 +66,21 @@ export default function EventPanel({session, desks}) {
       setError('')
     } catch (e) { setError(e.message) }
   }
-  return <>{events.filter(e => e.deadline > now).map(e => <div role="alert" key={e.event_id} className="notice movement-warning">
-    <div><h3>{e.operation_id ? 'Group movement warning' : 'Movement warning'}</h3>
-      <p>{e.operation_id ? e.desks.map(d => d.name).join(', ') : desks.find(d => d.desk_id === e.desk_id && d.name !== d.desk_id)?.name || 'Office desk'}</p>
+  const physical = desks.some(d => d.warning_device === 'physical')
+  const shown = events.filter(e => e.deadline > now)
+  if (!shown.length && !error) return null
+  return <div className="alerts">{shown.map(e => <div role="alert" key={e.event_id} className="notice movement-warning">
+    <div className="wrap alert-inner">
+      <div className="alert-text">
+        <h3>{e.operation_id ? 'Group movement warning' : 'Movement warning'}</h3>
+        <p>{e.operation_id ? e.desks.map(d => d.name).join(', ') : desks.find(d => d.desk_id === e.desk_id && d.name !== d.desk_id)?.name || 'Office desk'}</p>
+      </div>
       {(e.command_id || e.operation_id) && <p className="countdown">Target {e.target_mm} mm · {e.cancelAt === null ? 'Waiting for warning delivery' :
-        'Dispatch eligible in ' + Math.max(0, Math.ceil((e.cancelAt - now) / 1000)) + ' s'}</p>}
+        <>Moves in <span className="seconds">{Math.max(0, Math.ceil((e.cancelAt - now) / 1000))}</span> s</>}</p>}
+      {(e.command_id || e.operation_id) && <div className="alert-action">
+        <button className="cancel" onClick={() => cancel(e)}>{e.operation_id ? "Cancel group movement" : "Cancel this movement"}</button>
+        {physical && <span>or tap the button on the Pico</span>}
+      </div>}
     </div>
-    {(e.command_id || e.operation_id) && <button className="cancel" onClick={() => cancel(e)}>{e.operation_id ? "Cancel group movement" : "Cancel this movement"}</button>}
-  </div>)}{error && <p role="alert">{error}</p>}</>
+  </div>)}{error && <p role="alert" className="wrap">{error}</p>}</div>
 }

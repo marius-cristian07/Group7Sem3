@@ -115,7 +115,7 @@ it.each([
   await act(async () => root.render(<Dashboard session={{role:'employee'}} />))
   expect(host.querySelector('[aria-label="Desk movement"]')).not.toBeNull()
   const timer = host.querySelector('[aria-label="Sitting timer"]')
-  expect(timer.textContent).toContain('Time at sitting height while claimed')
+  expect(timer.textContent).toContain('Sitting for')
   expect(timer.textContent).toContain('2 min 5 s')
   expect(timer.textContent).toContain(feedback)
 })

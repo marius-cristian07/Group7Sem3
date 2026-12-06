@@ -60,7 +60,7 @@ it('counts down once both receipts are in and cancels the move', async () => {
   await until(() => host.querySelector('.countdown') !== null)
 
   // Then the countdown shows the seconds left (the panel clock ticks every 250 ms)
-  expect(host.querySelector('.countdown').textContent).toMatch(/Dispatch eligible in [789] s/)
+  expect(host.querySelector('.countdown').textContent).toMatch(/Moves in [789] s/)
 
   // When the person presses Cancel this movement
   await act(async () => host.querySelector('button.cancel').click())

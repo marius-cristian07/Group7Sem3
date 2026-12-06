@@ -1,5 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from './api'
+
+export function Brand() {
+  return <span className="brand">
+    <svg className="brand-mark" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true" focusable="false">
+      <path d="M2 12 8.5 4.5a2 2 0 0 1 1.5-.7h16a2 2 0 0 1 1.5.7L34 12Z" />
+      <path d="M2 14h32v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z" />
+      <rect x="4" y="17" width="3.5" height="12" rx="1" />
+      <rect x="28.5" y="17" width="3.5" height="12" rx="1" />
+      <path opacity=".65" d="M9 17h3v6H9zm15 0h3v6h-3z" />
+    </svg>
+    SmartOffice
+  </span>
+}
 
 export function Login({ onLogin }) {
   const [message, setMessage] = useState('')
@@ -12,12 +25,18 @@ export function Login({ onLogin }) {
     try { onLogin(await api('auth/login', {method: 'POST', body: {email, password}})) }
     catch (error) { setMessage(error.message); setBusy(false) }
   }
-  return <main className="account-page"><article><h1>Sign in to SmartOffice</h1>
-    <form className="account-form" onSubmit={submit}>
-      <label>Email<input name="email" type="email" autoComplete="username" required /></label>
-      <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
-      <button disabled={busy}>Sign in</button>{message && <p role="alert">{message}</p>}
-    </form></article></main>
+  return <>
+    <header className="topbar"><div className="topbar-inner wrap"><Brand /></div></header>
+    <main className="login wrap">
+      <h1>Sign in</h1>
+      <p className="lead">Desks only move after a warning on the Pico, and you have 10 seconds to cancel.</p>
+      <form className="account-form" onSubmit={submit}>
+        <label>Email<input name="email" type="email" autoComplete="username" required /></label>
+        <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+        <button disabled={busy} aria-busy={busy}>Sign in</button>{message && <p role="alert">{message}</p>}
+      </form>
+    </main>
+  </>
 }
 
 export function Ownership({ desk, session, refresh }) {
@@ -34,7 +53,8 @@ export function Ownership({ desk, session, refresh }) {
     } catch (error) { setMessage(error.message) }
     finally { setBusy(false) }
   }
-  return <div className="ownership"><button onClick={change}
+  return <div className="ownership"><button onClick={change} aria-busy={busy}
+    className={desk.claimed_by_me ? 'secondary' : ''}
     disabled={busy || (!desk.available_to_claim && !desk.claimed_by_me)}>
     {desk.claimed_by_me ? 'Release desk' : desk.available_to_claim ? 'Claim desk' : 'Unavailable to claim'}
   </button>{message && <span role="alert">{message}</span>}</div>
@@ -54,51 +74,46 @@ export function DashboardHeader({ token, onLogout }) {
       else { setError(e.message); setBusy(false) }
     }
   }
-  return <header className="topbar"><div className="topbar-inner">
-    <span className="brand">
-      <svg className="brand-mark" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true" focusable="false">
-        <path d="M2 12 8.5 4.5a2 2 0 0 1 1.5-.7h16a2 2 0 0 1 1.5.7L34 12Z" />
-        <path d="M2 14h32v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z" />
-        <rect x="4" y="17" width="3.5" height="12" rx="1" />
-        <rect x="28.5" y="17" width="3.5" height="12" rx="1" />
-        <path opacity=".65" d="M9 17h3v6H9zm15 0h3v6h-3z" />
-      </svg>
-      SmartOffice
-    </span>
-    <button className="sign-out" disabled={busy} onClick={logout}>Sign out</button>
+  return <header className="topbar"><div className="topbar-inner wrap">
+    <Brand />
+    <button className="sign-out" disabled={busy} aria-busy={busy} onClick={logout}>Sign out</button>
     {error && <p role="alert">{error}</p>}
   </div></header>
 }
 
-export default function AccountPanel({ session, refresh }) {
-  const [values, setValues] = useState(null)
-  const [message, setMessage] = useState('')
+const fields = {sit_mm:'Sitting height (mm)', stand_mm:'Standing height (mm)', sit_limit_min:'Remind me after (minutes)'}
+
+export default function AccountPanel({ session, refresh, prefs }) {
+  const [draft, setDraft] = useState(null)
+  const [message, setMessage] = useState(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    api('users/me/preferences', {signal: controller.signal}).then(setValues).catch(error => {
-      if (!controller.signal.aborted) setMessage(error.message)
-    })
-    return () => controller.abort()
-  }, [])
+  const values = draft ?? prefs.values
+  const known = Number.isFinite(prefs.values?.sit_mm)
   async function save(event) {
     event.preventDefault()
     setBusy(true)
-    setMessage('')
+    setMessage(null)
     try {
       const body = Object.fromEntries(Object.entries(values).map(([field, value]) => [field, Number(value)]))
-      setValues(await api('users/me/preferences', {method:'PUT', token:session.csrf_token, body}))
-      setMessage('Preferences saved.')
+      prefs.setValues(await api('users/me/preferences', {method:'PUT', token:session.csrf_token, body}))
+      setDraft(null)
+      setMessage({ok: true, text: 'Saved.'})
       refresh()
-    } catch (error) { setMessage(error.message) }
+    } catch (error) { setMessage({ok: false, text: error.message}) }
     finally { setBusy(false) }
   }
-  return <article className="preferences"><h2>My preferences</h2>
+  return <details className="disclose preferences">
+    <summary><h2>Your sit and stand heights</h2>
+      {known && <span className="meta">Sit {prefs.values.sit_mm} mm, stand {prefs.values.stand_mm} mm,
+        reminder after {prefs.values.sit_limit_min} min</span>}</summary>
+    {prefs.error && <p role="alert">{prefs.error}</p>}
+    {!values && !prefs.error && <p className="meta">Loading your heights…</p>}
     {values && <form className="account-form" onSubmit={save}>
-      {Object.entries({sit_mm:'Sitting height (mm)', stand_mm:'Standing height (mm)', sit_limit_min:'Sitting limit (minutes)'}).map(([key,label]) =>
+      {Object.entries(fields).map(([key, label]) =>
         <label key={key}>{label}<input type="number" step="1" required min={key === 'sit_limit_min' ? 1 : 680}
-          max={key === 'sit_limit_min' ? 2147483647 : 1320} value={values[key]}
-          onChange={event => setValues({...values, [key]:event.target.value})} /></label>)}
-      <button disabled={busy}>Save preferences</button></form>}
-    {message && <p role="status">{message}</p>}</article>
+          max={key === 'sit_limit_min' ? 2147483647 : 1320} value={values[key] ?? ''}
+          onChange={event => setDraft({...values, [key]: event.target.value})} /></label>)}
+      <button disabled={busy || !draft} aria-busy={busy}>Save heights</button></form>}
+    {message && <p role={message.ok ? 'status' : 'alert'} className={message.ok ? 'tone-success-text' : ''}>{message.text}</p>}
+  </details>
 }
