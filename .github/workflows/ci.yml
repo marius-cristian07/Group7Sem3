@@ -1,7 +1,7 @@
 name: SmartOffice
 on: [push, pull_request]
 jobs:
-  vertical-slice:
+  checks:
     runs-on: ubuntu-latest
     env:
       PICO_MODE: mock
@@ -12,15 +12,16 @@ jobs:
       - run: python3 -m unittest discover -s tests/usb
       - run: python3 tools/configure.py
       - run: docker compose config --quiet
+      # API and unit tests against their own PostgreSQL (see compose.yaml, profile test).
+      - run: docker compose -p smartoffice-ci-test-${{ github.run_id }} --profile test run --rm --build tests
+      - run: docker compose -p smartoffice-ci-test-${{ github.run_id }} --profile test run --rm --build frontend-tests
+      # The app starts, applies its migration and matches its models.
       - run: docker compose up -d --build --wait --wait-timeout 120
       - run: docker compose exec -T backend python seed_demo.py
       - run: docker compose exec -T backend alembic current
       - run: docker compose exec -T backend alembic check
-      - run: docker compose exec -T backend python -m pytest -q tests
-      - run: docker compose cp tests/integration backend:/tmp/integration
-      - run: docker compose cp tools/mock-pico/main.py backend:/tmp/integration/mock_pico.py
-      - run: docker compose exec -T backend python -m pytest -q /tmp/integration
       - run: docker compose exec -T frontend npm run build
-      - run: docker compose exec -T frontend npm test -- --run
       - if: always()
-        run: docker compose down --volumes
+        run: |
+          docker compose down --volumes
+          docker compose -p smartoffice-ci-test-${{ github.run_id }} --profile test down --volumes

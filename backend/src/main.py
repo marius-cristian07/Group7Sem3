@@ -28,6 +28,7 @@ from src.repositories.database import Database
 from src.repositories.desks import DeskRepository, StorageError
 from src.services.monitoring import Monitoring, UnknownDesk
 from src.services.presence import Presence
+from src.config import pico_settings
 
 
 def create_app(source=None, clock=None, background=True):
@@ -41,12 +42,12 @@ def create_app(source=None, clock=None, background=True):
                                    timeout=1.0, trust_env=False)
         source = Wifi2BleClient(client, os.environ["SIMULATOR_API_KEY"])
     presence = Presence()  # in memory: see src/services/presence.py
+    pico = pico_settings()  # the one shared Pico, from .env
     timing = {} if clock is None else {"clock": clock, "monotonic": lambda: clock().timestamp()}
-    monitor = Monitoring(source, DeskRepository(database.sessions),
-                         epoch=os.getenv("SIMULATOR_EPOCH", "initial"), presence=presence, **timing)
+    monitor = Monitoring(source, DeskRepository(database.sessions), presence=presence, pico=pico, **timing)
 
     clocked = {} if clock is None else {"clock": clock}
-    control = DeskControl(CommandRepository(database.sessions), source, presence=presence, **clocked)
+    control = DeskControl(CommandRepository(database.sessions), source, presence=presence, pico=pico, **clocked)
 
     scheduling = Scheduling(control)
 
@@ -95,7 +96,7 @@ def create_app(source=None, clock=None, background=True):
 
     accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"], **clocked)
     auth = BrowserAuth(accounts)
-    devices = Devices(EventRepository(database.sessions), presence=presence, **clocked)
+    devices = Devices(EventRepository(database.sessions), presence=presence, pico=pico, **clocked)
     # The loops' single steps, so tests can run them under a fake clock.
     app.state.database, app.state.devices = database, devices
     app.state.monitor, app.state.control, app.state.scheduling = monitor, control, scheduling

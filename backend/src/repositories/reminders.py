@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from sqlalchemy import insert, select, update
 
-from src.repositories.models import DeskClaim, Event, Reminder, SittingEpisode, User
+from src.repositories.models import DeskClaim, Notification, SittingEpisode, User
 
 
 class ReminderQueries:
@@ -12,7 +12,7 @@ class ReminderQueries:
     async def active_profile(self, desk_id):
         # Serialize observations with release and preference changes on the claim.
         return (await self.session.execute(select(
-            DeskClaim.claim_id, DeskClaim.interpretation_started_at,
+            DeskClaim.id.label("claim_id"), DeskClaim.interpretation_started_at,
             User.sit_mm, User.stand_mm, User.sit_limit_min
         ).join(User).where(DeskClaim.desk_id == desk_id, DeskClaim.released_at.is_(None))
             .with_for_update(of=DeskClaim))).one_or_none()
@@ -22,37 +22,33 @@ class ReminderQueries:
             SittingEpisode.claim_id == claim_id, SittingEpisode.ended_at.is_(None)))).one_or_none()
 
     async def extend_episode(self, episode_id, at):
-        await self.session.execute(update(SittingEpisode).where(SittingEpisode.episode_id == episode_id)
+        await self.session.execute(update(SittingEpisode).where(SittingEpisode.id == episode_id)
                                    .values(last_valid_at=at))
 
     async def start_episode(self, claim_id, at):
-        episode = SittingEpisode(episode_id=uuid4(), claim_id=claim_id, started_at=at, last_valid_at=at)
-        self.session.add(episode)
+        self.session.add(SittingEpisode(id=uuid4(), claim_id=claim_id, started_at=at, last_valid_at=at))
         await self.session.flush()
 
     async def latest(self, episode_id):
-        return (await self.session.execute(select(Reminder.__table__).where(Reminder.episode_id == episode_id)
-            .order_by(Reminder.seq.desc()).limit(1).with_for_update())).one_or_none()
+        """The episode's latest reminder."""
+        return (await self.session.execute(select(Notification.__table__).where(Notification.episode_id == episode_id)
+            .order_by(Notification.seq.desc()).limit(1).with_for_update())).one_or_none()
 
     async def end_episode(self, claim_id, reason, at):
         episode = await self.open_episode(claim_id)
         if episode is None:
             return
-        await self.session.execute(update(SittingEpisode).where(SittingEpisode.episode_id == episode.episode_id)
+        await self.session.execute(update(SittingEpisode).where(SittingEpisode.id == episode.id)
                                    .values(end_reason=reason, ended_at=at))
-        reminder = await self.latest(episode.episode_id)
+        reminder = await self.latest(episode.id)
         if reminder and reminder.response is None:
-            await self.session.execute(update(Reminder).where(Reminder.reminder_id == reminder.reminder_id)
-                                       .values(response="expired", response_at=at))
-            await self.session.execute(update(Event).where(Event.reminder_id == reminder.reminder_id)
-                .values(response="expired", response_at=at, expires_at=at))
+            await self.session.execute(update(Notification).where(Notification.id == reminder.id)
+                                       .values(response="expired", response_at=at, expires_at=at))
 
-    async def issue(self, episode, desk_id, seq, due, at, expires):
-        rid = uuid4()
-        await self.session.execute(insert(Reminder).values(reminder_id=rid, claim_id=episode.claim_id,
-            episode_id=episode.episode_id, seq=seq, due_at=due, sent_at=at))
-        await self.session.execute(insert(Event).values(event_id=uuid4(), group_id=rid, desk_id=desk_id,
-            kind="sitting_reminder", audience="pico", reminder_id=rid, created_at=at, expires_at=expires))
+    async def issue(self, episode, seq, at, expires):
+        await self.session.execute(insert(Notification).values(
+            id=uuid4(), kind="sitting_reminder", episode_id=episode.id, seq=seq, created_at=at, expires_at=expires))
 
     async def extend(self, reminder_id, expires):
-        await self.session.execute(update(Event).where(Event.reminder_id == reminder_id).values(expires_at=expires))
+        await self.session.execute(update(Notification).where(Notification.id == reminder_id)
+                                   .values(expires_at=expires))

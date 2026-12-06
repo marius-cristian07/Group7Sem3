@@ -51,6 +51,8 @@ PEOPLE = {"manager": "manager", "alex": "employee", "sam": "employee"}
 DESK_IDS = [f"desk-{n}" for n in range(1, 8)]
 PICO_ID = "officepico"
 PICO_TOKEN = "pico-token-for-tests-only-0123456789"
+# PLUMBING: the shared Pico's identity comes from the environment, as it does from .env in Compose.
+os.environ.update(PICO_DEVICE_ID=PICO_ID, PICO_TOKEN=PICO_TOKEN)
 # Argon2id at its lowest cost, so hundreds of sign-ins take milliseconds. Production keeps its own cost.
 FAST_ARGON2ID = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 # Wednesday 2 December 2026, 10:00 in Copenhagen.
@@ -199,10 +201,6 @@ class Office:
         async with self.app.state.database.sessions.begin() as session:
             await session.execute(text("UPDATE users SET role = :role WHERE email = :email"),
                                   {"role": role, "email": f"{name}@smartoffice.test"})
-
-    async def register_pico(self):
-        # PLUMBING: the one-off provisioning step for the shared mock Pico.
-        await self.app.state.devices.provision(PICO_ID, DESK_IDS[0], "mock", PICO_TOKEN)
 
     async def request(self, method, path, **kwargs):
         try:
@@ -479,7 +477,7 @@ def clean_database(database, password_hash):
                                   "AND tablename <> 'alembic_version'")).scalars().all()
         sql.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
         for name, role in PEOPLE.items():
-            sql.execute(text("INSERT INTO users (user_id, email, password_hash, role) "
+            sql.execute(text("INSERT INTO users (id, email, password_hash, role) "
                              "VALUES (:id, :email, :hash, :role)"),
                         dict(id=uuid4(), email=f"{name}@smartoffice.test", hash=password_hash, role=role))
     return database
@@ -505,7 +503,6 @@ def simulator():
 async def office(clean_database, clock, simulator):
     office = Office(clock, simulator)
     await office.start()
-    await office.register_pico()
     office.pico = Pico(office)
     await office.pico.plug_in()
     yield office

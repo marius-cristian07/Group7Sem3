@@ -1,9 +1,10 @@
-"""Initialize a private binding file and register its public identity and token locally."""
+"""Initialize a private binding file and copy its identity and token into .env for the backend."""
 import argparse
 import json
 from pathlib import Path
 import secrets
-import subprocess
+
+from configure import configure
 
 parser = argparse.ArgumentParser()
 parser.add_argument("kind", choices=("physical","mock"))
@@ -33,10 +34,10 @@ if args.kind == "physical":
     data.pop("wifi_password", None)
 elif data["backend_url"] != args.backend_url:
     raise SystemExit("The mock backend URL differs from its existing binding.")
-binding = {k:data[k] for k in ("kind","device_id","desk_id","token")}
-subprocess.run(["docker","compose","exec","-T","backend","python","-m","src.device_admin","provision"],
-               input=json.dumps(binding),text=True,cwd=root,check=True)
 if args.kind == "physical":
     temporary = file.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
     temporary.replace(file)
+# Select this Pico and write PICO_DEVICE_ID and PICO_TOKEN to .env, without printing them.
+configure(args.kind)
+print("Restart the backend to use it: docker compose up -d backend")

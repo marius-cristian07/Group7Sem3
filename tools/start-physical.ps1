@@ -37,9 +37,6 @@ try {
         return
     }
 
-    $statusText = docker compose exec -T backend python -m src.device_admin status picobricks
-    if ($LASTEXITCODE) { throw 'The physical Pico is not provisioned. Follow the one-time setup in README.md.' }
-
     Write-Host 'Starting the USB bridge. Leave this terminal open while using the Pico.'
     Write-Host 'If the Pico is disconnected, the bridge waits and reconnects when it returns.'
     & $python (Join-Path $project 'tools/usb_bridge.py')

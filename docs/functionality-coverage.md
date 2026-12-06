@@ -30,7 +30,7 @@ Every statement in [`docs/refactor/CurrentFunctionality.txt`](refactor/CurrentFu
 | Stale data stays visible during an outage and recovers when the desk returns. | `api/test_monitoring.py`: `test_stale_desk_still_shows_its_last_height`, `test_monitoring_reports_degraded_during_a_simulator_outage`, `test_desks_recover_when_the_simulator_answers_again`, `test_offline_desk_comes_back_when_the_simulator_lists_it_again` |
 | Collision, overload or lost-position flags put a desk into an error state… | `api/test_monitoring.py`: `test_desk_posture_follows_the_simulator` (anti-collision, upward and downward overload, position lost, collision status), `test_fault_flag_is_reported_as_an_active_fault` |
 | …and block movement. | `api/test_movement.py`: `test_desk_in_error_blocks_movement`, `test_fault_during_the_countdown_blocks_the_move`, `test_collision_while_moving_fails_the_command`; `api/test_claims.py::test_desk_in_error_cannot_be_claimed`; `api/test_group_moves.py::test_desk_in_error_is_blocked_while_the_rest_of_the_group_moves` |
-| A reading is saved about once a minute. The API serves reading history, but the dashboard does not show it. | **Gap, on purpose.** The brief allows removing reading history and `GET /api/desks/{id}/history`. The old `tests/integration/test_slice.py::test_history_and_error_contracts` still covers it until it is removed. |
+| A reading is saved about once a minute. The API serves reading history, but the dashboard does not show it. | **Gap, on purpose.** The brief allows removing reading history and `GET /api/desks/{id}/history`. Removed in the schema commit (PLAN 4.1), with its old test. |
 
 ## Desk claims
 

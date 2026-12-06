@@ -122,7 +122,7 @@ class Accounts:
                     return {k: own[k] for k in ("claim_id", "desk_id", "claimed_at")}
                 if claims:
                     raise conflict()
-                if not desk["available"] or not desk_view(desk, now)["actionable"]:
+                if not desk_view(desk, now)["actionable"]:
                     raise AccountError(409, "desk_unavailable", "A fresh, stationary, fault-free desk is required")
                 claim = dict(claim_id=uuid4(), desk_id=key, claimed_at=now)
                 await db.add_claim(uid, claim)

@@ -85,7 +85,7 @@ def routes(service,auth):
 
     @router.post("/group-moves",status_code=202)
     async def move(body: Group,actor=Depends(auth.write)):
-        return await service.start(actor,body.client_request_id,group={"scope":body.scope.model_dump(),"raise_mm":body.target_mm})
+        return await service.start(actor,body.client_request_id,group={"desk_ids":getattr(body.scope,"desk_ids",None),"raise_mm":body.target_mm})
 
     @router.post("/cleaning-runs",status_code=202)
     async def start(body: Manual,actor=Depends(auth.write)):

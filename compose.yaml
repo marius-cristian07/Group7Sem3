@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${DB_USER:?configure DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?configure DB_PASSWORD}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - smartoffice_db:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 3s
@@ -51,7 +51,6 @@ services:
       DB_USER: ${DB_USER:?configure DB_USER}
       DB_PASSWORD: ${DB_PASSWORD:?configure DB_PASSWORD}
       DB_HOST: database
-      SIMULATOR_EPOCH: ${SIMULATOR_EPOCH:-initial}
       SIMULATOR_BASE_URL: ${SIMULATOR_BASE_URL:?configure SIMULATOR_BASE_URL}
       SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:?configure SIMULATOR_API_KEY}
       DEMO_MANAGER_EMAIL: ${DEMO_MANAGER_EMAIL:-}
@@ -61,6 +60,8 @@ services:
       DEMO_EMPLOYEE_B_EMAIL: ${DEMO_EMPLOYEE_B_EMAIL:-}
       DEMO_EMPLOYEE_B_PASSWORD: ${DEMO_EMPLOYEE_B_PASSWORD:-}
       PICO_MODE: ${PICO_MODE:-physical}
+      PICO_DEVICE_ID: ${PICO_DEVICE_ID:-}
+      PICO_TOKEN: ${PICO_TOKEN:-}
       APP_SECRET: ${APP_SECRET:?configure APP_SECRET}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
@@ -138,4 +139,4 @@ services:
     command: ["npm", "test", "--", "--run"]
 
 volumes:
-  postgres_data:
+  smartoffice_db:

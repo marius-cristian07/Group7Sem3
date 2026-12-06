@@ -6,7 +6,6 @@ RUN pip install --no-cache-dir -r requirements.txt && pip check
 COPY alembic.ini seed_demo.py ./
 COPY migrations ./migrations
 COPY src ./src
-COPY tests ./tests
 EXPOSE 8000
 CMD ["sh", "-ec", "alembic upgrade head && exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers 1"]
 

@@ -15,7 +15,7 @@ async def seed():
         password = os.getenv(f"DEMO_{name}_PASSWORD", "")
         if not email or not password or any(a["email"] == email for a in accounts):
             raise SystemExit("Configure three distinct demo emails and nonempty passwords.")
-        accounts.append(dict(user_id=uuid4(), email=email, password_hash=PASSWORDS.hash(password),
+        accounts.append(dict(id=uuid4(), email=email, password_hash=PASSWORDS.hash(password),
                              role="manager" if name == "MANAGER" else "employee"))
     database = Database()
     try:

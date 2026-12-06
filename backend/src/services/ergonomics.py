@@ -40,8 +40,8 @@ async def observe_sitting(db, desk_id, at, values=None, continuity="fresh"):
     if episode is None:
         await db.start_episode(profile.claim_id, at)
         return
-    await db.extend_episode(episode.episode_id, at)
-    previous = await db.latest(episode.episode_id)
+    await db.extend_episode(episode.id, at)
+    previous = await db.latest(episode.id)
     if previous is None:
         seq = 1
         due = episode.started_at + timedelta(minutes=profile.sit_limit_min)
@@ -50,7 +50,7 @@ async def observe_sitting(db, desk_id, at, values=None, continuity="fresh"):
         due = previous.response_at + timedelta(minutes=10)
     else:
         if previous.response is None:
-            await db.extend(previous.reminder_id, at + FRESH_FOR)
+            await db.extend(previous.id, at + FRESH_FOR)
         return
     if at >= due:
-        await db.issue(episode, desk_id, seq, due, at, at + FRESH_FOR)
+        await db.issue(episode, seq, at, at + FRESH_FOR)

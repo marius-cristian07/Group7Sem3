@@ -1,19 +1,21 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 import logging
 from uuid import uuid4
 
+from src.config import PicoSettings
 from src.integrations.wifi2ble_client import IntegrationError
 from src.repositories.desks import StorageError
 from src.services.accounts import AccountError, Accounts
 from src.services.ergonomics import FRESH_FOR, classify
-from src.services.presence import LEASE, Presence
+from src.services.presence import Presence
+
 RECEIPT_LIMIT = timedelta(seconds=30)
 COUNTDOWN = timedelta(seconds=10)
 SETTLE_LIMIT = timedelta(seconds=35)
 BEFORE_SEND = ("warning", "countdown")
 STATIONARY = ("seated", "standing")
+EVIDENCE = ("last_activity_at", "last_fault_at", "last_gap_at")
 
 
 def deny(status, code):
@@ -25,25 +27,35 @@ def recent(stamp, now, limit):
 
 
 def posture(desk, now):
-    if not desk["available"] or desk["continuity"] != "fresh":
-        return desk["continuity"] if desk["continuity"] != "fresh" else "offline"
+    if desk["continuity"] != "fresh":
+        return desk["continuity"]
     if not recent(desk["last_seen_at"], now, FRESH_FOR):
         return "stale"
     return classify(desk, "fresh")
 
 
-def public(cmd):
-    fields = ("command_id", "desk_id", "target_mm", "accepted_mm", "source", "state", "reason",
-              "created_at", "updated_at", "warned_at", "cancel_until", "reserved_at", "accepted_at",
-              "settled_at", "pico_event_id", "dashboard_event_id", "pico_receipt_at", "dashboard_receipt_at")
-    return {f: getattr(cmd, f) for f in fields}
+def disturbed_since(desk, moment):
+    """Anything but a still, fresh desk with unchanged readings since `moment` (PLAN 2.1)."""
+    return any(desk[key] is not None and desk[key] > moment for key in EVIDENCE)
 
 
-async def transition(db, cmd, state, now, reason=None, **evidence):
+def fault_reason(desk):
+    return "observed_collision" if desk["source_status"] == "Collision" or desk["anti_collision"] else "observed_fault"
+
+
+def public(cmd, warning=None):
+    fields = ("desk_id", "target_mm", "accepted_mm", "source", "state", "reason", "created_at", "updated_at",
+              "warned_at", "cancel_until", "reserved_at", "accepted_at", "settled_at")
+    return {"command_id": cmd.id, **{f: getattr(cmd, f) for f in fields},
+            "pico_receipt_at": warning.pico_delivered_at if warning else None,
+            "dashboard_receipt_at": warning.dashboard_delivered_at if warning else None}
+
+
+async def transition(db, cmd, state, now, reason=None):
     cmd.state, cmd.reason, cmd.updated_at = state, reason, now
-    db.record(cmd, evidence)
+    db.record(cmd)
     if state not in BEFORE_SEND:
-        await db.close_warnings(cmd.command_id, now)
+        await db.close_warnings(cmd, now)
 
 
 async def cancel_locked(db, cmd, now, reason):
@@ -54,47 +66,52 @@ async def cancel_locked(db, cmd, now, reason):
     await transition(db, cmd, "cancelled", now, reason)
 
 
-async def command_receipt(db, cmd, event, now, actor, cid, presence):
+async def command_receipt(db, cmd, warning, now, actor, cid, presence):
+    """The Pico (no actor) or a dashboard showed this command's warning."""
     if cmd.state not in BEFORE_SEND:
         deny(409, "command_closed")
     if cmd.state == "warning" and now >= cmd.warned_at + RECEIPT_LIMIT:
         deny(409, "receipt_timeout")
-    if event.event_id == cmd.dashboard_event_id and not cmd.dashboard_receipt_at:
-        cmd.dashboard_receipt_at = now
-        presence.confirm(cmd.command_id, actor.session_id, cid)
-    if event.event_id == cmd.pico_event_id and not cmd.pico_receipt_at:
-        cmd.pico_receipt_at = now
-    if cmd.state == "warning" and cmd.pico_receipt_at and cmd.dashboard_receipt_at:
-        cmd.cancel_until = max(cmd.pico_receipt_at, cmd.dashboard_receipt_at) + COUNTDOWN
+    if actor:
+        warning.dashboard_delivered_at = warning.dashboard_delivered_at or now
+        presence.confirm(cmd.id, actor.session_id, cid)
+    else:
+        warning.pico_delivered_at = warning.pico_delivered_at or now
+    if cmd.state == "warning" and warning.pico_delivered_at and warning.dashboard_delivered_at:
+        cmd.cancel_until = max(warning.pico_delivered_at, warning.dashboard_delivered_at) + COUNTDOWN
         await transition(db, cmd, "countdown", now)
 
 
 class DeskControl:
-    def __init__(self, repository, adapter, clock=lambda: datetime.now(UTC), presence=None):
+    def __init__(self, repository, adapter, clock=lambda: datetime.now(UTC), presence=None, pico=None):
         self.repository = repository
         self.adapter = adapter
-        self.presence = presence or Presence()
         self.clock = clock
+        self.presence = presence or Presence()
+        self.pico = pico or PicoSettings("physical", None, None)
+
+    def device_lease(self):
+        """The configured Pico's connection, or None if no Pico is configured."""
+        return self.presence.device(self.pico.device_id) if self.pico.configured else None
 
     async def create(self, actor, key, target, request_id):
         async with self.repository.transaction() as db:
             return await self.create_locked(db, actor, key, target, request_id)
 
-    async def create_locked(self, db, actor, key, target, request_id, operation=None, events=None):
-        fingerprint = sha256(f"{key}/{target}".encode()).hexdigest()
+    async def create_locked(self, db, actor, key, target, request_id, run=None, leg=None):
         role = await db.actor_lock(actor.user_id)
         cmd = await db.replay(actor.user_id, request_id)
         if cmd:
-            if cmd.fingerprint != fingerprint:
+            if (cmd.desk_id, cmd.target_mm) != (key, target):
                 deny(409, "request_id_conflict")
-            return public(cmd)
+            return public(cmd, await db.warning(cmd))
         if not await db.operator_valid(actor.session_id, self.clock()):
             deny(409, 'active_user_changed')
         desk = await db.desk(key)
         if not desk:
             deny(404, "unknown_desk")
         claim = await db.claim(key)
-        if operation and role != "manager":
+        if run and role != "manager":
             deny(403, "manager_required")
         if role != "manager" and (not claim or claim.user_id != actor.user_id):
             deny(403, "claim_required")
@@ -102,7 +119,7 @@ class DeskControl:
             deny(422, "target_out_of_range")
         if await db.active_ids(key):
             deny(409, "desk_has_active_command")
-        device = await db.warning_device()
+        lease = self.device_lease()
         now = self.clock()
         status = posture(desk, now)
         state, reason = "warning", None
@@ -110,23 +127,21 @@ class DeskControl:
             state, reason = "blocked", status
         elif target == desk["height_mm"]:
             state, reason = "no_op", "already_at_target"
-        elif not device or not self.presence.device(device.device_id).live(now):
+        elif lease is None or not lease.live(now):
             state, reason = "blocked", "device_offline_or_unmapped"
-        elif operation and device.device_id != operation.device_id:
-            state, reason = "blocked", "different_warning_device"
-        elif not operation and await db.device_busy(device.device_id):
+        elif not run and await db.device_busy():
             deny(409, "warning_device_busy")
-        cmd = await db.add(dict(command_id=uuid4(), actor_id=actor.user_id, client_request_id=request_id,
-            operation_id=operation.id if operation else None, operator_session=actor.session_id, fingerprint=fingerprint, desk_id=key, device_id=device.device_id if device else None,
-            claim_id=claim.claim_id if role != "manager" else None, source="manager" if role == "manager" else "personal",
+        cmd = await db.add(dict(id=uuid4(), actor_id=actor.user_id, session_id=actor.session_id,
+            client_request_id=request_id, desk_id=key, claim_id=claim.id if claim else None,
+            run_id=run.id if run else None, leg=leg, source="manager" if role == "manager" else "personal",
             generation=desk["generation"], state=state, reason=reason, created_at=now, updated_at=now,
             target_mm=target))
         if state == "warning":
-            cmd.warned_at, cmd.pico_event_id, cmd.dashboard_event_id = now, *(events or (uuid4(), uuid4()))
-            if not operation:
+            cmd.warned_at = now
+            if not run:
                 db.warn(cmd, now + RECEIPT_LIMIT + COUNTDOWN + FRESH_FOR)
-        db.record(cmd, {"observed_mm":desk["height_mm"], "observed_at":desk["last_seen_at"]})
-        return public(cmd)
+        db.record(cmd)
+        return public(cmd, await db.warning(cmd))
 
     async def _authorized(self, db, actor, key):
         cmd = await db.lock(key)
@@ -143,21 +158,23 @@ class DeskControl:
         async with self.repository.transaction() as db:
             cmd = await self._authorized(db, actor, key)
             desk = await db.desk(cmd.desk_id)
-            return public(cmd) | {"history": [dict(row) for row in await db.history(key)],
+            uncertain = cmd.state == "uncertain"
+            return public(cmd, await db.warning(cmd)) | {
+                "history": [dict(row) for row in await db.history(key)],
                 "observed_mm": desk["height_mm"], "observed_at": desk["last_seen_at"],
                 "observed_status": posture(desk, self.clock()),
-                "stable_since":desk["prior_stationary_at"] if cmd.state == "uncertain" else cmd.stable_at,
-                "stable_mm":desk["height_mm"] if cmd.state == "uncertain" and desk["prior_stationary_at"] else cmd.stable_mm}
+                "stable_since": desk["prior_stationary_at"] if uncertain else None,
+                "stable_mm": desk["height_mm"] if uncertain and desk["prior_stationary_at"] else None}
 
     async def cancel(self, actor, key):
         async with self.repository.transaction() as db:
             cmd = await self._authorized(db, actor, key)
             if not await db.operator_valid(actor.session_id, self.clock()):
                 deny(409, "active_user_changed")
-            if cmd.operation_id:
+            if cmd.run_id:
                 Accounts.require_manager(actor)
             await cancel_locked(db, cmd, self.clock(), "browser_cancel")
-            return public(cmd)
+            return public(cmd, await db.warning(cmd))
 
     @staticmethod
     def _stable(cmd, desk, now):
@@ -177,43 +194,43 @@ class DeskControl:
             now = self.clock()
             if not self._stable(cmd, desk, now):
                 deny(409, "two_stationary_observations_required")
-            cmd.stable_at, cmd.stable_mm = desk["prior_stationary_at"], desk["height_mm"]
-            await transition(db, cmd, "reviewed", now, "manager_reconciled", reviewer_id=actor.user_id,
-                             note=note.strip(), observed_mm=desk["height_mm"], observed_at=desk["last_seen_at"])
-            return public(cmd)
+            cmd.reviewer_id, cmd.review_note = actor.user_id, note.strip()
+            await transition(db, cmd, "reviewed", now, "manager_reconciled")
+            return public(cmd, await db.warning(cmd))
 
     async def _interlock(self, db, cmd, desk):
-        if not await db.operator_valid(cmd.operator_session, self.clock()):
+        if not await db.operator_valid(cmd.session_id, self.clock()):
             return "active_user_changed"
-        device = await db.warning_device()
-        if cmd.operation_id:
+        if cmd.run_id:
             invalid = await db.operation_interruption(cmd, self.clock())
             if invalid:
                 return invalid
         role = await db.actor_role(cmd.actor_id)
         claim = await db.claim(cmd.desk_id)
-        confirmer = self.presence.confirmer(cmd.command_id)
+        warning = await db.warning(cmd)
+        confirmer = self.presence.confirmer(cmd.id)
         console_session = confirmer and await db.console_session_valid(confirmer[0], self.clock(), cmd.actor_id)
-        samples = await db.observations(cmd.desk_id, cmd.created_at)
+        lease = self.device_lease()
         now = self.clock()  # Read after lock acquisition and immediately before the decision.
         status = posture(desk, now)
         if status not in STATIONARY:
             return status
-        if desk["generation"] != cmd.generation or any(classify(r, r["continuity"]) not in STATIONARY for r in samples):
+        if desk["generation"] != cmd.generation or disturbed_since(desk, cmd.created_at):
             return "telemetry_interrupted"
         if not desk["min_mm"] <= cmd.target_mm <= desk["max_mm"]:
             return "target_out_of_range"
-        if cmd.source == "personal" and (not claim or claim.claim_id != cmd.claim_id or claim.user_id != cmd.actor_id):
+        if cmd.source == "personal" and (not claim or claim.id != cmd.claim_id or claim.user_id != cmd.actor_id):
             return "claim_changed"
         if cmd.source == "manager" and role != "manager":
             return "role_changed"
-        lease = self.presence.device(device.device_id) if device else None
-        if not device or device.device_id != cmd.device_id or not lease.live(now):
+        if lease is None or not lease.live(now):
             return "device_offline"
-        if cmd.pico_receipt_at and not lease.unbroken_since(cmd.pico_receipt_at, now):
+        pico_receipt = warning.pico_delivered_at if warning else None
+        dashboard_receipt = warning.dashboard_delivered_at if warning else None
+        if pico_receipt and not lease.unbroken_since(pico_receipt, now):
             return "device_disconnected"
-        if cmd.dashboard_receipt_at and (not console_session or not console_session.expires_at > now
-                or not self.presence.console(*confirmer).unbroken_since(cmd.dashboard_receipt_at, now)):
+        if dashboard_receipt and (not console_session or not console_session.expires_at > now
+                or not self.presence.console(*confirmer).unbroken_since(dashboard_receipt, now)):
             return "console_unavailable"
         if cmd.state == "dispatch_reserved" and now < cmd.cancel_until:
             return "countdown_not_elapsed"
@@ -222,31 +239,27 @@ class DeskControl:
         return None
 
     async def _moving(self, db, cmd, desk):
-        readings = await db.observations(cmd.desk_id, cmd.reserved_at)
         now = self.clock()
-        for reading in readings:
-            status = classify(reading, reading["continuity"])
-            if status == "error":
-                reason = "observed_collision" if reading["source_status"] == "Collision" or reading["anti_collision"] else "observed_fault"
-                await transition(db, cmd, "failed", now, reason, observed_mm=reading["height_mm"],
-                                 observed_at=reading["observed_at"])
-                return
-            if status not in (*STATIONARY, "moving") or reading["generation"] != cmd.generation:
-                await transition(db, cmd, "uncertain", now, "observations_interrupted")
-                return
+        # What happened since the move was reserved, earliest first; a fault wins a tie.
+        lost = sorted((stamp, order, outcome) for order, (stamp, outcome) in enumerate(
+            ((desk["last_fault_at"], "failed"), (desk["last_gap_at"], "uncertain")))
+            if stamp is not None and stamp > cmd.reserved_at)
+        if lost and lost[0][2] == "failed":
+            await transition(db, cmd, "failed", now, fault_reason(desk))
+            return
+        if lost or desk["generation"] != cmd.generation:
+            await transition(db, cmd, "uncertain", now, "observations_interrupted")
+            return
         status = posture(desk, now)
         if status == "error":
-            reason = "observed_collision" if desk["source_status"] == "Collision" or desk["anti_collision"] else "observed_fault"
-            await transition(db, cmd, "failed", now, reason, observed_mm=desk["height_mm"],
-                             observed_at=desk["last_seen_at"])
-        elif status not in (*STATIONARY, "moving") or desk["generation"] != cmd.generation:
+            await transition(db, cmd, "failed", now, fault_reason(desk))
+        elif status not in (*STATIONARY, "moving"):
             await transition(db, cmd, "uncertain", now, "observations_interrupted")
         elif now - cmd.reserved_at > SETTLE_LIMIT:
             await transition(db, cmd, "uncertain", now, "settle_timeout")
         elif status in STATIONARY and desk["read_started_at"] and desk["read_started_at"] > cmd.accepted_at and desk["height_mm"] == cmd.accepted_mm:
             cmd.settled_at = desk["last_seen_at"]
-            await transition(db, cmd, "completed", now, "observed_at_target", observed_mm=desk["height_mm"],
-                             observed_at=cmd.settled_at)
+            await transition(db, cmd, "completed", now, "observed_at_target")
 
     async def advance(self, key):
         async with self.repository.transaction() as db:
@@ -268,8 +281,7 @@ class DeskControl:
                     await transition(db, cmd, "blocked", now, reason)
                 elif cmd.state == "countdown" and now >= cmd.cancel_until:
                     if cmd.target_mm == desk["height_mm"]:
-                        await transition(db, cmd, "no_op", now, "already_at_target",
-                                         observed_mm=desk["height_mm"], observed_at=desk["last_seen_at"])
+                        await transition(db, cmd, "no_op", now, "already_at_target")
                         return False
                     return await db.reserve_if_due(cmd, now)
             return False
@@ -285,8 +297,7 @@ class DeskControl:
                 await transition(db, cmd, "blocked", self.clock(), reason)
                 return
             if cmd.target_mm == desk["height_mm"]:
-                await transition(db, cmd, "no_op", self.clock(), "already_at_target",
-                                 observed_mm=desk["height_mm"], observed_at=desk["last_seen_at"])
+                await transition(db, cmd, "no_op", self.clock(), "already_at_target")
                 return
             # The reservation is already durable. Hold the operator and desk locks
             # through the bounded PUT so a new login cannot overtake the final check.

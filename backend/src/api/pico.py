@@ -14,23 +14,23 @@ class DeviceResponse(BaseModel):
 def routes(devices):
     router = APIRouter(prefix="/api/pico/{device_id}")
 
-    async def scoped(device_id: str, authorization: str = Header("")):
+    async def authenticated(device_id: str, authorization: str = Header("")):
         scheme, _, token = authorization.partition(" ")
-        return await devices.authenticate(device_id, token if scheme.lower() == "bearer" else "")
+        devices.authenticate(device_id, token if scheme.lower() == "bearer" else "")
 
-    @router.get("/events")
-    async def events(device_id: str, desk=Depends(scoped), first: bool = Query(False)):
-        snapshot = await devices.snapshot(desk=desk, device_id=device_id)
+    @router.get("/events", dependencies=[Depends(authenticated)])
+    async def events(first: bool = Query(False)):
+        snapshot = await devices.snapshot()
         if first:
             snapshot["items"] = snapshot["items"][:1]
         return snapshot
 
-    @router.post("/heartbeat")
-    async def heartbeat(device_id: str, desk=Depends(scoped)):
-        return await devices.heartbeat(device_id)
+    @router.post("/heartbeat", dependencies=[Depends(authenticated)])
+    async def heartbeat():
+        return await devices.heartbeat()
 
-    @router.post("/response")
-    async def respond(device_id: str, data: DeviceResponse, desk=Depends(scoped)):
-        return await devices.respond(data.event_id, data.action, desk=desk, device_id=device_id)
+    @router.post("/response", dependencies=[Depends(authenticated)])
+    async def respond(data: DeviceResponse):
+        return await devices.respond(data.event_id, data.action)
 
     return router

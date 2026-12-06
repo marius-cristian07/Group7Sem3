@@ -13,6 +13,14 @@ KEY_FILE = ROOT / ".local/api_keys.json"
 ENV_FILE = ROOT / ".env"
 
 
+def assign(text, name, value):
+    """Set NAME=value in .env text, adding the line if it is missing."""
+    line = f"{name}={value}"
+    if re.search(rf"^{name}=", text, flags=re.MULTILINE):
+        return re.sub(rf"^{name}=.*$", lambda _: line, text, flags=re.MULTILINE)
+    return text.rstrip("\n") + ("\n" if text else "") + line + "\n"
+
+
 def configure(pico_mode=None):
     KEY_FILE.parent.mkdir(mode=0o700, exist_ok=True)
     env = ENV_FILE.read_text(encoding="utf-8") if ENV_FILE.exists() else ""
@@ -43,7 +51,15 @@ def configure(pico_mode=None):
         elif not existing[name].strip():
             result = re.sub(rf"^{name}=[ \t]*$", lambda _: f"{name}={value}", result, flags=re.MULTILINE)
     if pico_mode:
-        result = re.sub(r'^PICO_MODE=.*$', 'PICO_MODE=' + pico_mode, result, flags=re.MULTILINE)
+        result = assign(result, "PICO_MODE", pico_mode)
+        # The backend reads the shared Pico's ID and token from .env; the binding file is their source.
+        binding = ROOT / ".local" / f"{pico_mode}.json"
+        if binding.exists():
+            data = json.loads(binding.read_text(encoding="utf-8-sig"))
+            result = assign(result, "PICO_DEVICE_ID", data["device_id"])
+            result = assign(result, "PICO_TOKEN", data["token"])
+        else:
+            result = assign(assign(result, "PICO_DEVICE_ID", ""), "PICO_TOKEN", "")
     if result != env:
         with tempfile.NamedTemporaryFile(mode="w", dir=KEY_FILE.parent, encoding="utf-8", delete=False) as file:
             file.write(result)

@@ -3,7 +3,6 @@ from sqlalchemy import create_engine, pool
 
 from src.config import database_url
 from src.repositories.models import Base
-from src.repositories import schedules  # Register cleaning tables with Base.metadata.
 
 
 if context.is_offline_mode():

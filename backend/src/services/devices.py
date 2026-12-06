@@ -1,90 +1,37 @@
-from datetime import UTC, datetime, timedelta
-from hashlib import sha256
+from datetime import UTC, datetime
 from hmac import compare_digest
-from uuid import uuid4
 
+from src.config import PicoSettings
 from src.services.accounts import AccountError
-from src.services.desk_control import cancel_locked, command_receipt
+from src.services.desk_control import BEFORE_SEND, cancel_locked, command_receipt, deny
 from src.services.presence import Presence
-WARNING = "diagnostic_warning"
-NUDGE = "diagnostic_nudge"
 
 
 def fail(status, code):
     raise AccountError(status, code, code.replace("_", " ").capitalize())
 
 
-def public(event):
-    return {key:getattr(event, key) for key in ("event_id","desk_id","kind","command_id","reminder_id",
-            "created_at","expires_at","operation_id")} | {"phase":"pending"}
+def same(given, expected):
+    return given is not None and expected is not None and compare_digest(given.encode(), expected.encode())
 
 
 class Devices:
-    def __init__(self, repository, clock=lambda: datetime.now(UTC), presence=None):
+    """The shared Pico and the dashboards' warning panels."""
+
+    def __init__(self, repository, clock=lambda: datetime.now(UTC), presence=None, pico=None):
         self.repository = repository
-        self.presence = presence or Presence()
         self.clock = clock
+        self.presence = presence or Presence()
+        self.pico = pico or PicoSettings("physical", None, None)
 
-    async def provision(self, device_id, desk, kind, token):
-        if kind not in ("physical","mock") or len(token) < 32 or not device_id.isascii() or not device_id.isalnum():
-            fail(422, "invalid_configuration")
-        digest = sha256(token.encode()).hexdigest()
-        async with self.repository.transaction() as db:
-            await db.lock_delivery()
-            existing = await db.device_of_kind(kind)
-            if existing and existing.device_id != device_id:
-                fail(409, "binding_conflict")
-            await db.provision(dict(device_id=device_id, desk_id=desk, kind=kind, token_hash=digest))
-            row = await db.device(device_id)
-            if not row or (row.desk_id,row.kind,row.token_hash) != (desk,kind,digest):
-                fail(409, "binding_conflict")
+    def authenticate(self, device_id, token):
+        if not (self.pico.configured and same(device_id, self.pico.device_id) and same(token, self.pico.token)):
+            fail(401, "invalid_device_credentials")
 
-    async def authenticate(self, device_id, token):
-        async with self.repository.transaction() as db:
-            row = await db.device(device_id)
-            if not row or not token or not compare_digest(row.token_hash, sha256(token.encode()).hexdigest()):
-                fail(401, "invalid_device_credentials")
-            selected = await db.selected_device()
-            if selected is None or selected.device_id != device_id:
-                fail(403, "inactive_device")
-            return row.desk_id
-
-    async def heartbeat(self, device_id):
+    async def heartbeat(self):
         now = self.clock()
-        self.presence.device_seen(device_id, now)
-        return {"server_time":now}
-
-    async def status(self, device_id):
-        async with self.repository.transaction() as db:
-            device = await db.device(device_id)
-            if not device:
-                fail(404, "unknown_device")
-            selected = await db.selected_device()
-            lease = self.presence.device(device_id)
-            return {"selected":device == selected, "kind":device.kind, "desk_id":device.desk_id,"last_seen_at":lease.seen_at,
-                    "online":device == selected and lease.live(self.clock())}
-
-    async def issue_diagnostic(self, desk, kind, seconds):
-        if kind not in (WARNING, NUDGE) or not 1 <= seconds <= 3600:
-            fail(422, "invalid_diagnostic")
-        now, group = self.clock(), uuid4()
-        rows = [dict(event_id=uuid4(),group_id=group,desk_id=desk,kind=kind,audience=audience,
-                     created_at=now,expires_at=now+timedelta(seconds=seconds))
-                for audience in (("pico","dashboard") if kind == WARNING else ("pico",))]
-        async with self.repository.transaction() as db:
-            await db.issue(rows)
-        return {r["audience"]:str(r["event_id"]) for r in rows}
-
-    async def snapshot(self, desk=None, actor=None, device_id=None):
-        now = self.clock()
-        async with self.repository.transaction() as db:
-            events = await db.active("pico" if desk else "dashboard", now, desk,
-                                     actor.user_id if actor and actor.role == "employee" else None, device_id)
-            info = await db.command_info([e.command_id for e in events if e.command_id])
-            info.update(await db.operation_info([e.operation_id for e in events if e.operation_id]))
-            events.sort(key=lambda e: (e.kind != "movement_warning", e.kind != WARNING))
-            return {"server_time":now, "items":[public(e) | info.get(e.operation_id or e.command_id, {}) |
-                    {"ttl_ms":int((e.expires_at-now).total_seconds()*1000)} for e in events]}
+        self.presence.device_seen(self.pico.device_id, now)
+        return {"server_time": now}
 
     async def console(self, actor, cid, visible):
         if visible:
@@ -92,64 +39,95 @@ class Devices:
         else:
             self.presence.console_closed(actor.session_id, cid)
 
-    async def respond(self, eid, action, desk=None, actor=None, cid=None, command=None, device_id=None, operation=None):
+    async def snapshot(self, actor=None):
+        """What the Pico (no actor) or a dashboard shows now."""
+        now = self.clock()
+        owner = actor.user_id if actor and actor.role == "employee" else None
+        async with self.repository.transaction() as db:
+            items = []
+            for note in await db.active(now, pico=actor is None, owner=owner):
+                if note.command_id:
+                    desk_id, info = await db.command_info(note)
+                elif note.run_id:
+                    desk_id, info = await db.operation_info(note)
+                else:
+                    desk_id, info = await db.reminder_desk(note), {}
+                items.append(dict(event_id=note.id, desk_id=desk_id, kind=note.kind, command_id=note.command_id,
+                                  created_at=note.created_at, expires_at=note.expires_at,
+                                  operation_id=note.id if note.run_id else None, phase="pending")
+                             | info | {"ttl_ms": int((note.expires_at - now).total_seconds() * 1000)})
+            items.sort(key=lambda item: item["kind"] != "movement_warning")
+            return {"server_time": now, "items": items}
+
+    async def respond(self, eid, action, actor=None, cid=None, command=None, operation=None):
+        """The Pico (no actor) or a dashboard confirms, cancels, acknowledges or snoozes a notification."""
         async with self.repository.transaction() as db:
             await db.lock_delivery()
-            cmd = await db.commands.for_event(eid)
-            reminder = await db.reminder_for_event(eid)
-            event = await db.lock_event(eid)
-            if not event:
+            note = await db.lock(eid)
+            if not note:
                 fail(404, "unknown_event")
-            if operation is not None and operation != event.operation_id or event.operation_id and command is not None:
+            cmd = await db.commands.lock(note.command_id) if note.command_id else None
+            if operation is not None and operation != (note.id if note.run_id else None) or note.run_id and command is not None:
                 fail(409, "warning_identity_mismatch")
-            if event.operation_id:
-                from src.services.scheduling import operation_response
-                return await operation_response(db,event,action,self.clock(),actor,cid,operation,device_id,self.presence)
+            now = self.clock()
+            if note.run_id:
+                return await self._operation(db, note, action, now, actor, cid, operation)
+            reminder = note.kind == "sitting_reminder"
             if actor:
                 if actor.role != "manager":
                     claim = await db.commands.claim(cmd.desk_id) if cmd else None
-                    if not claim or cmd.actor_id != actor.user_id or claim.user_id != actor.user_id or cmd.claim_id != claim.claim_id:
+                    if not claim or cmd.actor_id != actor.user_id or claim.user_id != actor.user_id or cmd.claim_id != claim.id:
                         fail(403, "own_command_required")
-                if (event.audience != "dashboard" or event.command_id != command
-                        or not self.presence.console(actor.session_id, cid).live(self.clock())):
+                if reminder or note.command_id != command or not self.presence.console(actor.session_id, cid).live(now):
                     fail(403, "visible_console_required")
-            else:
-                matches = event.desk_id == desk
-                if cmd:
-                    matches = cmd.device_id == device_id
-                elif device_id is not None:
-                    destination = await db.commands.warning_device()
-                    matches = destination is not None and destination.device_id == device_id
-                if event.audience != "pico" or not matches:
-                    fail(403, "wrong_audience")
-            now = self.clock()
-            if reminder and device_id and not await db.operator_owns_reminder(reminder.reminder_id, now):
+            if reminder and not actor and not await db.operator_owns_reminder(note.id, now):
                 fail(409, "active_user_changed")
             if cmd and not actor and action == "cancel":
                 await cancel_locked(db.commands, cmd, now, "device_cancel")
-                event.response, event.response_at = "cancel", event.response_at or now
-                return {"event_id":eid, "result":action}
+                note.response, note.response_at = "cancel", note.response_at or now
+                return {"event_id": eid, "result": action}
             if cmd and action != "delivered":
                 fail(409, "invalid_movement_action")
-            if reminder and event.response == action and action in ("snooze", "acknowledge"):
-                return {"event_id":eid, "result":action}
-            if now >= event.expires_at:
+            if reminder and note.response == action and action in ("snooze", "acknowledge"):
+                return {"event_id": eid, "result": action}
+            if now >= note.expires_at:
                 fail(409, "event_expired")
-            if event.response and event.response != action:
+            if note.response and note.response != action:
                 fail(409, "event_closed")
             if action == "delivered":
                 if cmd:
-                    await command_receipt(db.commands, cmd, event, now, actor, cid, self.presence)
-                if actor:
-                    await db.receipt(eid, actor.session_id, cid, now)
-                event.delivered_at = event.delivered_at or now
-                if reminder:
-                    await db.record_reminder_response(reminder.reminder_id, action, event.delivered_at)
-            elif not actor and action in (("cancel",) if event.kind == WARNING else ("acknowledge","snooze")):
-                if event.response is None:
-                    await db.finish_group(event.group_id, action, now)
-                    if reminder:
-                        await db.record_reminder_response(reminder.reminder_id, action, now)
+                    await command_receipt(db.commands, cmd, note, now, actor, cid, self.presence)
+                else:
+                    note.pico_delivered_at = note.pico_delivered_at or now
+            elif not actor and reminder and action in ("acknowledge", "snooze"):
+                if note.response is None:
+                    note.response, note.response_at = action, now
             else:
                 fail(409, "invalid_action")
-            return {"event_id":eid,"result":action}
+            return {"event_id": eid, "result": action}
+
+    async def _operation(self, db, note, action, now, actor, cid, operation):
+        """A response to a group warning: one warning, one cancel, for every desk in the leg."""
+        members = await db.scheduling.members(note.run_id, note.leg)
+        session = members[0].session_id if members else None
+        if actor and (actor.role != "manager" or actor.session_id != session or operation != note.id
+                      or not self.presence.console(actor.session_id, cid).live(now)):
+            deny(403, "wrong_operation_console")
+        result = {"event_id": note.id, "result": action}
+        if not actor and action == note.response == "cancel":
+            return result
+        if now >= note.expires_at or not await db.commands.operator_valid(session, now):
+            deny(409, "warning_closed")
+        pending = [cmd for cmd in members if cmd.state in BEFORE_SEND]
+        if not pending:
+            deny(409, "warning_closed")
+        if action == "cancel" and not actor:
+            for cmd in pending:
+                await cancel_locked(db.commands, cmd, now, "device_cancel")
+            note.response, note.response_at = "cancel", now
+        elif action == "delivered":
+            for cmd in pending:
+                await command_receipt(db.commands, cmd, note, now, actor, cid, self.presence)
+        else:
+            deny(409, "invalid_movement_action")
+        return result

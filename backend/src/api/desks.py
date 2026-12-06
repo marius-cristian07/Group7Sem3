@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -20,20 +20,9 @@ class TelemetryView(BaseModel):
     anti_collision: bool | None
     activations: int | None
     sit_stand_count: int | None
-    baseline_posture: str | None
     generation: int
     status: str
     continuity: str
-    available: bool
-
-
-class Reading(TelemetryView):
-    observed_at: datetime
-    id: int
-
-
-class ReadingList(BaseModel):
-    items: list[Reading]
 
 
 class SittingView(BaseModel):
@@ -48,14 +37,11 @@ class DeskView(TelemetryView):
     sitting: SittingView | None
     desk_id: str
     name: str
-    zone: str
     x: int
     y: int
-    manufacturer: str
     min_mm: int
     max_mm: int
     last_seen_at: datetime | None
-    last_discovered_at: datetime | None
     active_fault: bool
     actionable: bool
     claimed: bool
@@ -80,10 +66,6 @@ def routes(monitor, database, accounts, auth):
     @router.get("/desks/{desk_id}", response_model=DeskView)
     async def detail(desk_id: str, actor=Depends(auth.current)):
         return await monitor.detail(desk_id, actor.user_id)
-
-    @router.get("/desks/{desk_id}/history", response_model=ReadingList, dependencies=[Depends(auth.current)])
-    async def history(desk_id: str, limit: int = Query(50, ge=1, le=200)):
-        return await monitor.history(desk_id, limit)
 
     @router.post("/desks/{desk_id}/claim")
     async def claim(desk_id: str, body: EmptyClaim | None = None, actor=Depends(auth.write)):
