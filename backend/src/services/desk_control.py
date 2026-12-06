@@ -35,7 +35,8 @@ def posture(desk, now):
 
 
 def disturbed_since(desk, moment):
-    """Anything but a still, fresh desk with unchanged readings since `moment` (docs/ARCHITECTURE.md, Database)."""
+    """Anything but a still, fresh desk with unchanged readings since `moment`: any of the
+    desk's safety timestamps (`EVIDENCE`) after it."""
     return any(desk[key] is not None and desk[key] > moment for key in EVIDENCE)
 
 

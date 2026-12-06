@@ -1,15 +1,15 @@
 # SmartOffice (Group7Sem3): standing rules for Claude Code
 
-A FastAPI + PostgreSQL backend, a React/Vite dashboard, a vendored WiFi2BLE desk simulator and a Raspberry Pi Pico W (PicoBricks) firmware, run with Docker Compose. `README.md` explains how to run it; `docs/ARCHITECTURE.md` how it fits together.
+A FastAPI + PostgreSQL backend, a React/Vite dashboard, a vendored WiFi2BLE desk simulator and a Raspberry Pi Pico W (PicoBricks) firmware, run with Docker Compose. `README.md` explains how to run it.
 
 ## Current task
 
-The refactor on branch `refactor` is complete. `docs/refactor/CHANGES.md` records what changed and why. The behaviour that must survive is in `docs/refactor/CurrentFunctionality.txt` (written before the refactor; `CHANGES.md` lists the approved differences).
+The refactor on branch `refactor` is complete. The behaviour that must survive is what the test suite checks (`tests/api`, `tests/unit` and the frontend tests). The README's "Upgrading from `main`" section lists what was removed on purpose.
 
 ## Always
 
 - Work on the `refactor` branch. Never commit to `main`.
-- Keep the JSON API stable unless the user approves a change; record approved changes in `docs/refactor/CHANGES.md`. Change the frontend and tests in the same commit as any API change.
+- Keep the JSON API stable unless the user approves a change; list approved removals in the README's "Upgrading from `main`" section. Change the frontend and tests in the same commit as any API change.
 - Small commits. Every commit leaves the test suite green.
 - Do not delete a test until its behaviour is covered by a replacement you have run.
 - Cross-platform only: no Windows-only scripts, shells or paths in anything you add. Use `docker compose` and `python` with `pathlib`.

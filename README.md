@@ -54,8 +54,7 @@ An opt-in smoke test checks a running stack end to end: with `docker compose --p
 running, `docker compose --profile test run --rm --no-deps tests python -m pytest -m stack /tests/stack` signs in
 as the demo manager and employee and moves one desk on the simulator through the warning and countdown.
 
-Tests have plain-language names and a Given/When/Then shape. `docs/functionality-coverage.md` maps each
-required behaviour to the tests that prove it.
+Tests have plain-language names and a Given/When/Then shape, one behaviour each.
 
 ## Physical mode (the PicoBricks board over USB)
 
@@ -100,6 +99,19 @@ openocd -s <openocd>/scripts -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c 
 The ID is compiled in, so changing `PICO_DEVICE_ID` means rebuilding and reflashing. The token stays on the
 laptop. `python embedded/bench.py` builds the hardware bring-up bench and loads it into RAM through the probe.
 
+## Upgrading from `main`
+
+- **New database volume.** The seven old migrations are replaced by one, and the database lives in the new
+  `smartoffice_db` volume. The old `postgres_data` volume is left untouched and is not read: the app starts empty
+  and creates the demo accounts again. Don't run `down --volumes` unless you mean to delete the data.
+- **No setup scripts.** `tools/configure.py`, `tools/provision_device.py`, `backend/seed_demo.py`,
+  `src/device_admin.py` and every `.ps1` script are gone; use the commands above.
+- **`.env` is optional.** An existing `.env` keeps working; anything it leaves out takes the default. For the board
+  add `PICO_MODE=physical`: the default `PICO_DEVICE_ID=picobricks` matches boards flashed before, so no reflash is
+  needed. The old settings files (`.local/physical.json`, `mock.json`, `api_keys.json`) are no longer read.
+- **Removed from the API:** `GET /api/desks/{id}/history` (reading history is no longer stored), diagnostic events,
+  and the unused desk fields `available`, `baseline_posture`, `last_discovered_at`, `manufacturer` and `zone`.
+
 ## Project layout
 
 | Path | What it is |
@@ -113,4 +125,3 @@ laptop. `python embedded/bench.py` builds the hardware bring-up bench and loads 
 | `tools/usb_bridge.py`, `tools/mock-pico` | The USB bridge (physical mode) and the simulated Pico (mock mode) |
 | `embedded/` | Pico W firmware and its build scripts |
 | `simulator/` | The supplied desk simulator (`vendor/` is not edited) |
-| `docs/` | `ARCHITECTURE.md` (components and database), functionality coverage, the refactor's change record |

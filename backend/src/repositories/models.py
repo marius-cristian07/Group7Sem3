@@ -1,4 +1,4 @@
-"""The database schema: eleven tables. See docs/ARCHITECTURE.md, Database."""
+"""The database schema: all eleven tables."""
 from datetime import datetime
 from uuid import UUID
 
@@ -47,7 +47,8 @@ class Desk(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(Stamp)
     read_started_at: Mapped[datetime | None] = mapped_column(Stamp)       # a move completes only on a later reading
     prior_stationary_at: Mapped[datetime | None] = mapped_column(Stamp)   # the reading before, if still at the same height
-    # Movement safety evidence, in place of a reading history (docs/ARCHITECTURE.md, Database).
+    # Movement safety evidence, in place of a stored reading history. The poller updates these with the
+    # reading; the move and cleaning-return checks compare them with the command's own timestamps.
     last_activity_at: Mapped[datetime | None] = mapped_column(Stamp)  # values changed, or moving or in error
     last_fault_at: Mapped[datetime | None] = mapped_column(Stamp)     # in error
     last_gap_at: Mapped[datetime | None] = mapped_column(Stamp)       # stale, offline, unknown or reset
