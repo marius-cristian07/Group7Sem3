@@ -2,13 +2,8 @@ from datetime import UTC, datetime
 from hmac import compare_digest
 
 from src.config import PicoSettings
-from src.services.accounts import AccountError
 from src.services.desk_control import BEFORE_SEND, cancel_locked, command_receipt, deny
 from src.services.presence import Presence
-
-
-def fail(status, code):
-    raise AccountError(status, code, code.replace("_", " ").capitalize())
 
 
 def same(given, expected):
@@ -26,7 +21,7 @@ class Devices:
 
     def authenticate(self, device_id, token):
         if not (self.pico.configured and same(device_id, self.pico.device_id) and same(token, self.pico.token)):
-            fail(401, "invalid_device_credentials")
+            deny(401, "invalid_device_credentials")
 
     async def heartbeat(self):
         now = self.clock()
@@ -65,10 +60,10 @@ class Devices:
             await db.lock_delivery()
             note = await db.lock(eid)
             if not note:
-                fail(404, "unknown_event")
+                deny(404, "unknown_event")
             cmd = await db.commands.lock(note.command_id) if note.command_id else None
             if operation is not None and operation != (note.id if note.run_id else None) or note.run_id and command is not None:
-                fail(409, "warning_identity_mismatch")
+                deny(409, "warning_identity_mismatch")
             now = self.clock()
             if note.run_id:
                 return await self._operation(db, note, action, now, actor, cid, operation)
@@ -77,23 +72,23 @@ class Devices:
                 if actor.role != "manager":
                     claim = await db.commands.claim(cmd.desk_id) if cmd else None
                     if not claim or cmd.actor_id != actor.user_id or claim.user_id != actor.user_id or cmd.claim_id != claim.id:
-                        fail(403, "own_command_required")
+                        deny(403, "own_command_required")
                 if reminder or note.command_id != command or not self.presence.console(actor.session_id, cid).live(now):
-                    fail(403, "visible_console_required")
+                    deny(403, "visible_console_required")
             if reminder and not actor and not await db.operator_owns_reminder(note.id, now):
-                fail(409, "active_user_changed")
+                deny(409, "active_user_changed")
             if cmd and not actor and action == "cancel":
                 await cancel_locked(db.commands, cmd, now, "device_cancel")
                 note.response, note.response_at = "cancel", note.response_at or now
                 return {"event_id": eid, "result": action}
             if cmd and action != "delivered":
-                fail(409, "invalid_movement_action")
+                deny(409, "invalid_movement_action")
             if reminder and note.response == action and action in ("snooze", "acknowledge"):
                 return {"event_id": eid, "result": action}
             if now >= note.expires_at:
-                fail(409, "event_expired")
+                deny(409, "event_expired")
             if note.response and note.response != action:
-                fail(409, "event_closed")
+                deny(409, "event_closed")
             if action == "delivered":
                 if cmd:
                     await command_receipt(db.commands, cmd, note, now, actor, cid, self.presence)
@@ -103,7 +98,7 @@ class Devices:
                 if note.response is None:
                     note.response, note.response_at = action, now
             else:
-                fail(409, "invalid_action")
+                deny(409, "invalid_action")
             return {"event_id": eid, "result": action}
 
     async def _operation(self, db, note, action, now, actor, cid, operation):

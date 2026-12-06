@@ -51,7 +51,21 @@ def public(cmd, warning=None):
             "dashboard_receipt_at": warning.dashboard_delivered_at if warning else None}
 
 
+# The movement state machine: every allowed move, in one place. Any other move is a bug and is refused,
+# so the transaction rolls back. countdown -> dispatch_reserved is made only by reserve_if_due, the one
+# grant to send; reviewed, completed, failed, cancelled, blocked and no_op are final.
+TRANSITIONS = {
+    "warning": {"countdown", "cancelled", "blocked"},
+    "countdown": {"dispatch_reserved", "cancelled", "blocked", "no_op"},
+    "dispatch_reserved": {"moving", "uncertain", "blocked", "no_op"},
+    "moving": {"completed", "failed", "uncertain"},
+    "uncertain": {"reviewed"},
+}
+
+
 async def transition(db, cmd, state, now, reason=None):
+    if state not in TRANSITIONS.get(cmd.state, ()):
+        raise RuntimeError(f"Command {cmd.id} cannot go from {cmd.state} to {state}")
     cmd.state, cmd.reason, cmd.updated_at = state, reason, now
     db.record(cmd)
     if state not in BEFORE_SEND:

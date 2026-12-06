@@ -102,10 +102,6 @@ class SchedulingQueries:
         """The commands that were part of the leg's warning."""
         return [cmd for cmd in await self.leg_commands(run_id, leg) if cmd.warned_at is not None]
 
-    async def leg_warning(self, run_id, leg):
-        return await self.session.scalar(select(Notification).where(Notification.run_id == run_id,
-                                                                    Notification.leg == leg))
-
     async def detail(self, run):
         rows = []
         for desk_id in await self.run_desks(run.id):

@@ -4,6 +4,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
+from src.services.accounts import Accounts
+
 
 class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -67,7 +69,6 @@ def routes(service,auth):
 
     @router.post("/schedules/preview")
     async def preview(body: Window,actor=Depends(auth.write)):
-        from src.services.accounts import Accounts
         Accounts.require_manager(actor)
         return service.preview(body.model_dump())
 
