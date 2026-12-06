@@ -29,7 +29,6 @@ export function Login({ onLogin }) {
     <header className="topbar"><div className="topbar-inner wrap"><Brand /></div></header>
     <main className="login wrap">
       <h1>Sign in</h1>
-      <p className="lead">Desks only move after a warning on the Pico, and you have 10 seconds to cancel.</p>
       <form className="account-form" onSubmit={submit}>
         <label>Email<input name="email" type="email" autoComplete="username" required /></label>
         <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
@@ -88,7 +87,6 @@ export default function AccountPanel({ session, refresh, prefs }) {
   const [message, setMessage] = useState(null)
   const [busy, setBusy] = useState(false)
   const values = draft ?? prefs.values
-  const known = Number.isFinite(prefs.values?.sit_mm)
   async function save(event) {
     event.preventDefault()
     setBusy(true)
@@ -102,10 +100,8 @@ export default function AccountPanel({ session, refresh, prefs }) {
     } catch (error) { setMessage({ok: false, text: error.message}) }
     finally { setBusy(false) }
   }
-  return <details className="disclose preferences">
-    <summary><h2>Your sit and stand heights</h2>
-      {known && <span className="meta">Sit {prefs.values.sit_mm} mm, stand {prefs.values.stand_mm} mm,
-        reminder after {prefs.values.sit_limit_min} min</span>}</summary>
+  return <section className="preferences" aria-labelledby="preferences-title">
+    <h2 id="preferences-title">Your sit and stand heights</h2>
     {prefs.error && <p role="alert">{prefs.error}</p>}
     {!values && !prefs.error && <p className="meta">Loading your heights…</p>}
     {values && <form className="account-form" onSubmit={save}>
@@ -115,5 +111,5 @@ export default function AccountPanel({ session, refresh, prefs }) {
           onChange={event => setDraft({...values, [key]: event.target.value})} /></label>)}
       <button disabled={busy || !draft} aria-busy={busy}>Save heights</button></form>}
     {message && <p role={message.ok ? 'status' : 'alert'} className={message.ok ? 'tone-success-text' : ''}>{message.text}</p>}
-  </details>
+  </section>
 }

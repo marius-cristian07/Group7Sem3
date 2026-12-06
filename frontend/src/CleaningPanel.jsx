@@ -64,9 +64,9 @@ export default function CleaningPanel({token, setSelected}) {
       <button disabled={!!busy} aria-busy={busy==='cleaning-runsPOST'} onClick={()=>send('cleaning-runs',{schedule_id:editing},'POST',true)}>Run now</button>
       <button className="cancel" disabled={!!busy || !current?.active} aria-busy={busy==='schedules/'+editing+'DELETE'}
         onClick={()=>send('schedules/'+editing,undefined,'DELETE')}>Disable schedule</button></div>}
-    <details className="disclose" key={editing}>
-      <summary>{editing ? 'Edit this schedule' : 'New schedule'}</summary>
-      <form className="schedule-form" onSubmit={e=>{e.preventDefault(); send(save[0],form,save[1])}}>
+    <section className="schedule-edit" aria-label={editing ? 'Edit schedule' : 'New schedule'}>
+      <h3>{editing ? 'Edit schedule' : 'New schedule'}</h3>
+      <form key={editing} className="schedule-form" onSubmit={e=>{e.preventDefault(); send(save[0],form,save[1])}}>
         <fieldset className="days"><legend>Days</legend>{days.map((d,i)=><label key={d} className="day"><input type="checkbox" checked={form.weekdays.includes(i+1)}
           onChange={e=>field('weekdays',e.target.checked?[...form.weekdays,i+1].sort():form.weekdays.filter(x=>x!==i+1))}/>{d}</label>)}</fieldset>
         {[['start_local','Starts'],['end_local','Ends']].map(([key,label])=><label key={key}>{label} <input required type="time" value={form[key]} onChange={e=>field(key,e.target.value)}/></label>)}
@@ -76,7 +76,7 @@ export default function CleaningPanel({token, setSelected}) {
           : <span className="tone-warning-text">Choose at least one day, valid times and heights.</span>}</p>
         <button disabled={!!busy || !preview} aria-busy={busy===save[0]+save[1]}>Save schedule</button>
       </form>
-    </details>
+    </section>
     {error && <p role="alert">{error}</p>}
   </section>
 }

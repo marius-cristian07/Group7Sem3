@@ -53,14 +53,11 @@ export default function MovementPanel({desk, manager, token, command, refresh, p
             aria-busy={busy === mm} onClick={() => submit('move', mm)}>
             {label} <span className="preset-mm">{mm} mm</span></button>)}
       </div>}
-      <details className="disclose" open={!hasPresets}>
-        <summary>Other height</summary>
-        <form onSubmit={e => {e.preventDefault(); submit('move', Number(target))}}>
-          <label>Target height (mm) <input type="number" step="1" min={desk.min_mm} max={desk.max_mm}
-            required value={target} onChange={e => setTarget(e.target.value)} /></label>
-          <button disabled={locked} aria-busy={busy !== null && busy === Number(target)}>Move</button>
-        </form>
-      </details>
+      <form className="other-height" onSubmit={e => {e.preventDefault(); submit('move', Number(target))}}>
+        <label>{hasPresets ? 'Other height (mm)' : 'Target height (mm)'} <input type="number" step="1" min={desk.min_mm} max={desk.max_mm}
+          required value={target} onChange={e => setTarget(e.target.value)} /></label>
+        <button className="secondary" disabled={locked} aria-busy={busy !== null && busy === Number(target)}>Move</button>
+      </form>
     </>}
     {command.failed && <p role="alert">Command status unavailable.</p>}
     {current && <><p role="status" className={'command tag tone-' + (tones[current.state] ?? 'plain')}>

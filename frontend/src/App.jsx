@@ -69,19 +69,14 @@ export function DeskDetail({ desk, errors, manager, children }) {
         <div><dt>Last reading</dt><dd><Timestamp value={desk.last_seen_at} /></dd></div>
         <div><dt>Safety flags</dt><dd className={active.length ? 'tone-danger-text' : ''}>
           {active.join(', ') || (desk.last_seen_at ? 'None' : 'Unknown')}</dd></div>
+        <div><dt>Source status</dt><dd>{desk.source_status ?? 'Unknown'}</dd></div>
+        <div><dt>Speed</dt><dd>{desk.speed_mm_s ?? '—'} mm/s</dd></div>
+        <div><dt>Activations</dt><dd>{desk.activations ?? '—'}</dd></div>
+        <div><dt>Sit–stand changes</dt><dd>{desk.sit_stand_count ?? '—'}</dd></div>
       </dl>
       {children}
-      <details className="disclose">
-        <summary>More readings</summary>
-        <dl>
-          <div><dt>Source status</dt><dd>{desk.source_status ?? 'Unknown'}</dd></div>
-          <div><dt>Speed</dt><dd>{desk.speed_mm_s ?? '—'} mm/s</dd></div>
-          <div><dt>Activations</dt><dd>{desk.activations ?? '—'}</dd></div>
-          <div><dt>Sit–stand changes</dt><dd>{desk.sit_stand_count ?? '—'}</dd></div>
-        </dl>
-      </details>
-      {manager && <details className="disclose history">
-        <summary>Error history{errors.data?.length ? ' · ' + errors.data.length : ''}</summary>
+      {manager && <section className="history" aria-label="Error history">
+        <h3>Error history</h3>
         {errors.failed && <p role="status" className="tone-warning-text">Error history is unavailable. Retrying.</p>}
         {errors.data ? (errors.data.length ? <ul>{errors.data.map(e =>
             <li key={[e.generation, e.source_time_s, e.error_code].join('/')}>
@@ -89,7 +84,7 @@ export function DeskDetail({ desk, errors, manager, children }) {
               <span className="meta">source {e.source_time_s} s, generation {e.generation}</span>
             </li>)}</ul> : <p>No recorded errors.</p>)
           : !errors.failed && <p className="meta">Loading error history…</p>}
-      </details>}
+      </section>}
     </article>
   )
 }
@@ -191,15 +186,10 @@ export function Dashboard({ session, onLogout }) {
   const command = useRefresh(loadCommand, commandDesk?.latest_command_id, revision)
   const errors = useRefresh(fetchErrors, manager ? desk?.desk_id : null)
   const degraded = floor.data && (floor.failed || floor.data.monitoring === 'degraded')
-  const free = desks.filter(d => d.available_to_claim).length
   function inspect(id) {
     setSelected(id)
     requestAnimationFrame(() => document.getElementById('inspector')?.scrollIntoView?.({block: 'nearest'}))
   }
-  // The floor plan leads for managers and for anyone still choosing a desk. Once a desk is
-  // claimed, its controls lead and the plan folds away.
-  const Floor = !manager && mine ? 'details' : 'section'
-  const FloorHead = Floor === 'details' ? 'summary' : 'header'
   return (
     <>
       <DashboardHeader token={session.csrf_token} onLogout={onLogout} />
@@ -211,11 +201,8 @@ export function Dashboard({ session, onLogout }) {
         {degraded && <p role="status" className="band notice"><span className="wrap">
           <strong>{floor.failed ? 'Connection lost.' : 'Monitoring interrupted.'}</strong>{' '}
           {floor.data?.diagnostic || 'Showing the last readings received.'}</span></p>}
-        {desks.length > 0 && <Floor className={'band floor' + (Floor === 'details' ? ' disclose' : '')} aria-labelledby="floor-title">
-          <FloorHead className="band-head wrap">
-            <h2 id="floor-title">Floor plan</h2>
-            {Floor === 'details' && <span className="meta">{free} of {desks.length} free</span>}
-          </FloorHead>
+        {desks.length > 0 && <section className="band floor" aria-labelledby="floor-title">
+          <header className="band-head wrap"><h2 id="floor-title">Floor plan</h2></header>
           <div className="wrap">
           <div className="floor-grid">
             <div className="plan-column">
@@ -234,7 +221,7 @@ export function Dashboard({ session, onLogout }) {
             </DeskDetail>}
           </div>
           </div>
-        </Floor>}
+        </section>}
         {manager && <section className="band ops" aria-label="Operations"><div className="wrap ops-grid">
           <OperationResults desks={desks} token={session.csrf_token} selected={runId} setSelected={setRunId} />
           <CleaningPanel setSelected={setRunId} token={session.csrf_token} />

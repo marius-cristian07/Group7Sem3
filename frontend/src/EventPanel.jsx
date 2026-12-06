@@ -76,7 +76,7 @@ export default function EventPanel({session, desks}) {
         <p>{e.operation_id ? e.desks.map(d => d.name).join(', ') : desks.find(d => d.desk_id === e.desk_id && d.name !== d.desk_id)?.name || 'Office desk'}</p>
       </div>
       {(e.command_id || e.operation_id) && <p className="countdown">Target {e.target_mm} mm · {e.cancelAt === null ? 'Waiting for warning delivery' :
-        <>Moves in <span className="seconds">{Math.max(0, Math.ceil((e.cancelAt - now) / 1000))}</span> s</>}</p>}
+        'Moves in ' + Math.max(0, Math.ceil((e.cancelAt - now) / 1000)) + ' s'}</p>}
       {(e.command_id || e.operation_id) && <div className="alert-action">
         <button className="cancel" onClick={() => cancel(e)}>{e.operation_id ? "Cancel group movement" : "Cancel this movement"}</button>
         {physical && <span>or tap the button on the Pico</span>}
