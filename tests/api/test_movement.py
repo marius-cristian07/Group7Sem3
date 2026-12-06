@@ -145,6 +145,20 @@ async def test_closing_the_dashboard_during_the_countdown_blocks_the_move(alex, 
     assert simulator.moves == []
 
 
+async def test_backend_restart_during_the_countdown_blocks_the_move(alex, claimed_desk, simulator, office, clock):
+    command = await start_move(alex, claimed_desk)
+    await office.wait(seconds=1)
+
+    await office.stop()
+    clock.advance(seconds=3)  # the backend is down for three seconds
+    await office.start()      # the Pico and the dashboard reconnect at once
+    await office.wait(seconds=10)
+
+    status = await alex.command(command)
+    assert (status["state"], status["reason"]) == ("blocked", "device_disconnected")
+    assert simulator.moves == []
+
+
 # Cancelling
 
 
@@ -338,12 +352,29 @@ async def test_unclear_reply_from_the_simulator_makes_the_move_uncertain(alex, c
 
 
 async def test_backend_crash_after_reserving_the_move_makes_it_uncertain(alex, claimed_desk, simulator, office):
+    simulator.reply = "crash_before_sending"
+    command = await start_move(alex, claimed_desk)
+    with pytest.raises(simulator.BackendCrashed):
+        await office.wait(seconds=11)
+
+    simulator.reply = "accept"
+    await office.restart()
+    await office.wait(seconds=5)
+
+    status = await alex.command(command)
+    assert (status["state"], status["reason"]) == ("uncertain", "reservation_without_result")
+    assert simulator.moves == []
+
+
+async def test_backend_crash_while_sending_the_move_does_not_send_it_again(alex, claimed_desk, simulator, office):
     simulator.reply = "crash"
     command = await start_move(alex, claimed_desk)
     with pytest.raises(simulator.BackendCrashed):
         await office.wait(seconds=11)
 
+    simulator.reply = "accept"
     await office.restart()
+    await office.wait(seconds=5)
 
     status = await alex.command(command)
     assert (status["state"], status["reason"]) == ("uncertain", "reservation_without_result")

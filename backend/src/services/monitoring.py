@@ -18,7 +18,7 @@ def continuity_at(row, now):
     return row["continuity"]
 
 
-def desk_view(row, now, viewer=None):
+def desk_view(row, now, viewer=None, presence=None):
     continuity = continuity_at(row, now)
     claimant = row.get("claimant")
     threshold = (row["sit_mm"] + row["stand_mm"]) / 2 if claimant else 1000
@@ -33,8 +33,9 @@ def desk_view(row, now, viewer=None):
     telemetry = {key: value for key, value in row.items()
                  if key not in ("claimant", "viewer_has_claim", "sit_mm", "stand_mm", "started_at",
                                 "seq", "response", "delivered_at", "latest_command_id")}
-    seen = telemetry.pop("device_seen_at", None)
-    return dict(telemetry, warning_device_online=bool(seen and now - seen < timedelta(seconds=6)), latest_command_id=str(latest) if latest else None, sitting=sitting, continuity=continuity, status=status, active_fault=active_fault(row),
+    device = telemetry.pop("warning_device_id", None)
+    online = bool(device and presence and presence.device(device).live(now))
+    return dict(telemetry, warning_device_online=online, latest_command_id=str(latest) if latest else None, sitting=sitting, continuity=continuity, status=status, active_fault=active_fault(row),
                 actionable=actionable, claimed=claimant is not None, claimed_by_me=claimant is not None and claimant == viewer,
                 available_to_claim=bool(row["available"] and actionable and not claimant and not row.get("viewer_has_claim")))
 
@@ -45,9 +46,10 @@ class UnknownDesk(Exception):
 
 class Monitoring:
     def __init__(self, source, desks, clock=lambda: datetime.now(UTC), monotonic=time.monotonic,
-                 epoch="initial"):
+                 epoch="initial", presence=None):
         self.source = source
         self.desks = desks
+        self.presence = presence
         self.clock = clock
         self.monotonic = monotonic
         self.epoch = epoch
@@ -181,7 +183,7 @@ class Monitoring:
         rows = await self.desks.list_desks(viewer)
         now = self.clock()
         interrupted = self.last_discovery is not None and now - self.last_discovery >= FRESH_FOR
-        return dict(items=[desk_view(row, now, viewer) for row in rows],
+        return dict(items=[desk_view(row, now, viewer, self.presence) for row in rows],
                     monitoring="degraded" if interrupted else self.status, diagnostic=self.diagnostic,
                     last_discovery_at=self.last_discovery)
 
@@ -189,7 +191,7 @@ class Monitoring:
         row = await self.desks.desk(key, viewer)
         if row is None:
             raise UnknownDesk()
-        return desk_view(row, self.clock(), viewer)
+        return desk_view(row, self.clock(), viewer, self.presence)
 
     async def history(self, key, limit):
         if await self.desks.desk(key) is None:

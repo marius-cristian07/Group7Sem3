@@ -27,6 +27,7 @@ from src.integrations.wifi2ble_client import Wifi2BleClient
 from src.repositories.database import Database
 from src.repositories.desks import DeskRepository, StorageError
 from src.services.monitoring import Monitoring, UnknownDesk
+from src.services.presence import Presence
 
 
 def create_app(source=None, clock=None, background=True):
@@ -39,12 +40,13 @@ def create_app(source=None, clock=None, background=True):
         client = httpx.AsyncClient(base_url=os.environ["SIMULATOR_BASE_URL"],
                                    timeout=1.0, trust_env=False)
         source = Wifi2BleClient(client, os.environ["SIMULATOR_API_KEY"])
+    presence = Presence()  # in memory: see src/services/presence.py
     timing = {} if clock is None else {"clock": clock, "monotonic": lambda: clock().timestamp()}
     monitor = Monitoring(source, DeskRepository(database.sessions),
-                         epoch=os.getenv("SIMULATOR_EPOCH", "initial"), **timing)
+                         epoch=os.getenv("SIMULATOR_EPOCH", "initial"), presence=presence, **timing)
 
     clocked = {} if clock is None else {"clock": clock}
-    control = DeskControl(CommandRepository(database.sessions), source, **clocked)
+    control = DeskControl(CommandRepository(database.sessions), source, presence=presence, **clocked)
 
     scheduling = Scheduling(control)
 
@@ -93,7 +95,7 @@ def create_app(source=None, clock=None, background=True):
 
     accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"], **clocked)
     auth = BrowserAuth(accounts)
-    devices = Devices(EventRepository(database.sessions), **clocked)
+    devices = Devices(EventRepository(database.sessions), presence=presence, **clocked)
     # The loops' single steps, so tests can run them under a fake clock.
     app.state.database, app.state.devices = database, devices
     app.state.monitor, app.state.control, app.state.scheduling = monitor, control, scheduling

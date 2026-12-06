@@ -3,6 +3,7 @@ import json
 import os
 import secrets
 import subprocess
+import time
 from contextlib import ExitStack
 from uuid import uuid4
 
@@ -38,7 +39,10 @@ def test_diagnostic_delivery():
         admin("provision",data=a | dict(kind="mock",device_id=uuid4().hex),success=False)
         assert call(a,"events",token=b["token"]).status_code == 401
         assert call(a,"heartbeat",{}).status_code == 200
-        assert json.loads(admin("status",a["device_id"]))["online"]
+        # Presence lives in the backend process: read it through the dashboard.
+        def online():
+            return manager.get("desks").json()["items"][0]["warning_device_online"]
+        assert online()
         ids = [json.loads(admin("diagnostic",desks[0],kind,"60")) for kind in ("diagnostic_nudge","diagnostic_warning")]
         nudge,warn = ids
         rows = call(a,"events").json()["items"]
@@ -71,9 +75,9 @@ def test_diagnostic_delivery():
         assert call(a,"response",response | {"action":"acknowledge"}).status_code == 409
         with engine.begin() as conn:
             assert conn.scalar(text("select count(*) from console_receipts where event_id=:eid"),{"eid":warn["dashboard"]}) == 1
-            conn.execute(text("update pico_devices set last_seen_at=now()-interval '6 seconds' where device_id=:id"),{"id":a["device_id"]})
             conn.execute(text("update events set expires_at=now() where event_id=:id"),{"id":nudge["pico"]})
-        assert not json.loads(admin("status",a["device_id"]))["online"]
+        time.sleep(6)  # no heartbeat for six seconds
+        assert not online()
         # A stale selected board never hands its lease to the other kind.
         assert call(b,"heartbeat",{}).status_code == 403
         assert not json.loads(admin("status",b["device_id"]))["selected"]

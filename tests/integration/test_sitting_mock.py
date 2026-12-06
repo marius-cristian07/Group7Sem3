@@ -60,9 +60,8 @@ def test_one_minute_with_disconnected_mock(tmp_path):
                 process.wait(timeout=5)
             process.stdin.close()
         def online():
-            with engine.connect() as conn:
-                return conn.scalar(text("""SELECT last_seen_at > now() - interval '6 seconds'
-                    FROM pico_devices WHERE device_id=:id"""), {"id":binding["device_id"]})
+            # Presence lives in the backend process: read it through the dashboard.
+            return browser.get("desks/" + key).json()["warning_device_online"]
         device = connect()
         wait(online, 10)
         disconnect(device)

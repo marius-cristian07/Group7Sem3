@@ -8,8 +8,7 @@ from src.integrations.wifi2ble_client import IntegrationError
 from src.repositories.desks import StorageError
 from src.services.accounts import AccountError, Accounts
 from src.services.ergonomics import FRESH_FOR, classify
-
-LEASE = timedelta(seconds=6)
+from src.services.presence import LEASE, Presence
 RECEIPT_LIMIT = timedelta(seconds=30)
 COUNTDOWN = timedelta(seconds=10)
 SETTLE_LIMIT = timedelta(seconds=35)
@@ -55,14 +54,14 @@ async def cancel_locked(db, cmd, now, reason):
     await transition(db, cmd, "cancelled", now, reason)
 
 
-async def command_receipt(db, cmd, event, now, actor, cid):
+async def command_receipt(db, cmd, event, now, actor, cid, presence):
     if cmd.state not in BEFORE_SEND:
         deny(409, "command_closed")
     if cmd.state == "warning" and now >= cmd.warned_at + RECEIPT_LIMIT:
         deny(409, "receipt_timeout")
     if event.event_id == cmd.dashboard_event_id and not cmd.dashboard_receipt_at:
         cmd.dashboard_receipt_at = now
-        cmd.console_session, cmd.console_id = actor.session_id, cid
+        presence.confirm(cmd.command_id, actor.session_id, cid)
     if event.event_id == cmd.pico_event_id and not cmd.pico_receipt_at:
         cmd.pico_receipt_at = now
     if cmd.state == "warning" and cmd.pico_receipt_at and cmd.dashboard_receipt_at:
@@ -71,9 +70,10 @@ async def command_receipt(db, cmd, event, now, actor, cid):
 
 
 class DeskControl:
-    def __init__(self, repository, adapter, clock=lambda: datetime.now(UTC)):
+    def __init__(self, repository, adapter, clock=lambda: datetime.now(UTC), presence=None):
         self.repository = repository
         self.adapter = adapter
+        self.presence = presence or Presence()
         self.clock = clock
 
     async def create(self, actor, key, target, request_id):
@@ -110,7 +110,7 @@ class DeskControl:
             state, reason = "blocked", status
         elif target == desk["height_mm"]:
             state, reason = "no_op", "already_at_target"
-        elif not device or not recent(device.last_seen_at, now, LEASE):
+        elif not device or not self.presence.device(device.device_id).live(now):
             state, reason = "blocked", "device_offline_or_unmapped"
         elif operation and device.device_id != operation.device_id:
             state, reason = "blocked", "different_warning_device"
@@ -192,9 +192,8 @@ class DeskControl:
                 return invalid
         role = await db.actor_role(cmd.actor_id)
         claim = await db.claim(cmd.desk_id)
-        console = None
-        if cmd.dashboard_receipt_at:
-            console = await db.command_console(cmd.console_session, cmd.console_id, self.clock(), cmd.actor_id)
+        confirmer = self.presence.confirmer(cmd.command_id)
+        console_session = confirmer and await db.console_session_valid(confirmer[0], self.clock(), cmd.actor_id)
         samples = await db.observations(cmd.desk_id, cmd.created_at)
         now = self.clock()  # Read after lock acquisition and immediately before the decision.
         status = posture(desk, now)
@@ -208,12 +207,13 @@ class DeskControl:
             return "claim_changed"
         if cmd.source == "manager" and role != "manager":
             return "role_changed"
-        if not device or device.device_id != cmd.device_id or not recent(device.last_seen_at, now, LEASE):
+        lease = self.presence.device(device.device_id) if device else None
+        if not device or device.device_id != cmd.device_id or not lease.live(now):
             return "device_offline"
-        if cmd.pico_receipt_at and (not device.lease_started_at or device.lease_started_at > cmd.pico_receipt_at):
+        if cmd.pico_receipt_at and not lease.unbroken_since(cmd.pico_receipt_at, now):
             return "device_disconnected"
-        if cmd.dashboard_receipt_at and (not console or console.expires_at <= now or not recent(console.seen_at, now, LEASE)
-                or not console.lease_started_at or console.lease_started_at > cmd.dashboard_receipt_at):
+        if cmd.dashboard_receipt_at and (not console_session or not console_session.expires_at > now
+                or not self.presence.console(*confirmer).unbroken_since(cmd.dashboard_receipt_at, now)):
             return "console_unavailable"
         if cmd.state == "dispatch_reserved" and now < cmd.cancel_until:
             return "countdown_not_elapsed"

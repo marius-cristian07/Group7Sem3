@@ -5,8 +5,7 @@ from uuid import uuid4
 
 from src.services.accounts import AccountError
 from src.services.desk_control import cancel_locked, command_receipt
-
-LEASE = timedelta(seconds=6)
+from src.services.presence import Presence
 WARNING = "diagnostic_warning"
 NUDGE = "diagnostic_nudge"
 
@@ -21,8 +20,9 @@ def public(event):
 
 
 class Devices:
-    def __init__(self, repository, clock=lambda: datetime.now(UTC)):
+    def __init__(self, repository, clock=lambda: datetime.now(UTC), presence=None):
         self.repository = repository
+        self.presence = presence or Presence()
         self.clock = clock
 
     async def provision(self, device_id, desk, kind, token):
@@ -51,8 +51,7 @@ class Devices:
 
     async def heartbeat(self, device_id):
         now = self.clock()
-        async with self.repository.transaction() as db:
-            await db.seen(device_id, now)
+        self.presence.device_seen(device_id, now)
         return {"server_time":now}
 
     async def status(self, device_id):
@@ -61,8 +60,9 @@ class Devices:
             if not device:
                 fail(404, "unknown_device")
             selected = await db.selected_device()
-            return {"selected":device == selected, "kind":device.kind, "desk_id":device.desk_id,"last_seen_at":device.last_seen_at,
-                    "online":bool(device == selected and device.last_seen_at and device.last_seen_at + LEASE > self.clock())}
+            lease = self.presence.device(device_id)
+            return {"selected":device == selected, "kind":device.kind, "desk_id":device.desk_id,"last_seen_at":lease.seen_at,
+                    "online":device == selected and lease.live(self.clock())}
 
     async def issue_diagnostic(self, desk, kind, seconds):
         if kind not in (WARNING, NUDGE) or not 1 <= seconds <= 3600:
@@ -86,9 +86,11 @@ class Devices:
             return {"server_time":now, "items":[public(e) | info.get(e.operation_id or e.command_id, {}) |
                     {"ttl_ms":int((e.expires_at-now).total_seconds()*1000)} for e in events]}
 
-    async def presence(self, actor, cid, visible):
-        async with self.repository.transaction() as db:
-            await db.presence(actor.session_id, cid, self.clock(), visible)
+    async def console(self, actor, cid, visible):
+        if visible:
+            self.presence.console_seen(actor.session_id, cid, self.clock())
+        else:
+            self.presence.console_closed(actor.session_id, cid)
 
     async def respond(self, eid, action, desk=None, actor=None, cid=None, command=None, device_id=None, operation=None):
         async with self.repository.transaction() as db:
@@ -102,14 +104,14 @@ class Devices:
                 fail(409, "warning_identity_mismatch")
             if event.operation_id:
                 from src.services.scheduling import operation_response
-                return await operation_response(db,event,action,self.clock(),actor,cid,operation,device_id)
+                return await operation_response(db,event,action,self.clock(),actor,cid,operation,device_id,self.presence)
             if actor:
                 if actor.role != "manager":
                     claim = await db.commands.claim(cmd.desk_id) if cmd else None
                     if not claim or cmd.actor_id != actor.user_id or claim.user_id != actor.user_id or cmd.claim_id != claim.claim_id:
                         fail(403, "own_command_required")
-                seen = await db.console_seen(actor.session_id, cid)
-                if event.audience != "dashboard" or event.command_id != command or not seen or seen + LEASE <= self.clock():
+                if (event.audience != "dashboard" or event.command_id != command
+                        or not self.presence.console(actor.session_id, cid).live(self.clock())):
                     fail(403, "visible_console_required")
             else:
                 matches = event.desk_id == desk
@@ -137,7 +139,7 @@ class Devices:
                 fail(409, "event_closed")
             if action == "delivered":
                 if cmd:
-                    await command_receipt(db.commands, cmd, event, now, actor, cid)
+                    await command_receipt(db.commands, cmd, event, now, actor, cid, self.presence)
                 if actor:
                     await db.receipt(eid, actor.session_id, cid, now)
                 event.delivered_at = event.delivered_at or now

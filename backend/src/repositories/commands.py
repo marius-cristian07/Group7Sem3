@@ -6,7 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.repositories.desks import StorageError
 from src.repositories.schedules import serialize, current_operator, SchedulingQueries
 from src.repositories.device_routing import shared_device
-from src.repositories.models import (CommandTransition, ConsolePresence, Desk, DeskClaim, DeskCommand,
+from src.repositories.models import (CommandTransition, Desk, DeskClaim, DeskCommand,
                                      DeskReading, Event, LoginSession, PicoDevice, User)
 
 ACTIVE = ("warning", "countdown", "dispatch_reserved", "moving", "uncertain")
@@ -71,12 +71,12 @@ class CommandQueries:
             DeskCommand.device_id == device_id, DeskCommand.state.in_(("warning","countdown","dispatch_reserved","moving"))
         ).limit(1))
 
-    async def command_console(self, sid, cid, now, actor_id):
-        return (await self.session.execute(select(ConsolePresence.seen_at, ConsolePresence.lease_started_at,
-            LoginSession.expires_at).join(LoginSession, LoginSession.session_id == ConsolePresence.session_id)
+    async def console_session_valid(self, sid, now, actor_id):
+        """The confirming dashboard's sign-in, if it is unexpired and belongs to the actor or a manager."""
+        return (await self.session.execute(select(LoginSession.expires_at)
             .join(User, User.user_id == LoginSession.user_id)
-            .where(ConsolePresence.session_id == sid, ConsolePresence.console_id == cid,
-                   LoginSession.expires_at > now, or_(User.role == "manager", User.user_id == actor_id)).with_for_update(of=ConsolePresence))).one_or_none()
+            .where(LoginSession.session_id == sid, LoginSession.expires_at > now,
+                   or_(User.role == "manager", User.user_id == actor_id)))).one_or_none()
 
     async def actor_role(self, uid):
         return await self.session.scalar(select(User.role).where(User.user_id == uid))

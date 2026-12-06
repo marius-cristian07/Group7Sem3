@@ -83,7 +83,7 @@ class FakeSimulator:
                       for n, key in enumerate(DESK_IDS, start=1)}
         self.reachable = True
         self.moves = []              # every (desk_id, target_mm) the backend sent
-        self.reply = "accept"        # "accept", "lost", "wrong_height" or "crash"
+        self.reply = "accept"        # "accept", "lost", "wrong_height", "crash" or "crash_before_sending"
         self.moves_instantly = True  # False: the desk ignores the move until a test changes it
         self.reads = []              # every desk_id the backend read
         self.reading = 0             # reads in progress right now
@@ -131,6 +131,8 @@ class FakeSimulator:
             self.reading -= 1
 
     async def set_target_mm(self, desk_id, target):
+        if self.reply == "crash_before_sending":
+            raise BackendCrashed()  # the backend died before its request reached the simulator
         self.moves.append((desk_id, target))
         if self.reply == "crash":
             raise BackendCrashed()
@@ -155,6 +157,7 @@ class Office:
                                       trust_env=False)
         # After a restart, the Pico and open dashboards reconnect at once: they never stopped retrying.
         for client in list(self.connected):
+            client.last_heartbeat = None
             await client.every_second()
         await self.run_background_loops()
 

@@ -24,7 +24,7 @@ def routes(devices, auth):
 
     @router.post("/heartbeat", status_code=204)
     async def heartbeat(data: Presence, actor=Depends(auth.write)):
-        await devices.presence(actor, data.console_id, data.visible)
+        await devices.console(actor, data.console_id, data.visible)
 
     @router.post("/{eid}/delivered")
     async def delivered(eid: UUID, data: Receipt, actor=Depends(auth.write)):

@@ -88,7 +88,7 @@ class DeskRepository:
                   .where(Reminder.episode_id == SittingEpisode.episode_id)
                   .order_by(Reminder.seq.desc()).limit(1).lateral())
         device = shared_device().subquery()
-        return (select(Desk.__table__, device.c.kind.label("warning_device"), device.c.last_seen_at.label("device_seen_at"),
+        return (select(Desk.__table__, device.c.kind.label("warning_device"), device.c.device_id.label("warning_device_id"),
                        DeskClaim.user_id.label("claimant"), User.sit_mm, User.stand_mm,
                        has_claim.label("viewer_has_claim"), SittingEpisode.started_at, latest.c.seq,
                        latest.c.response, latest.c.delivered_at, latest_command.label("latest_command_id"))

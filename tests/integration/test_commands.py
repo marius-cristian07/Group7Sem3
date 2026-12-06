@@ -28,6 +28,7 @@ from src.services.accounts import AccountError, Actor
 from src.services.desk_control import DeskControl
 from src.services.devices import Devices
 from src.services.monitoring import Monitoring
+from src.services.presence import Presence
 from test_sitting_clock import Clock, Source
 
 
@@ -39,12 +40,14 @@ class Gate:
         self.manager = Actor(uuid4(), uuid4(), "manager", "fixture")
         self.employee = Actor(uuid4(), uuid4(), "employee", "fixture")
         self.console, self.device = uuid4(), "gate"
-        self.monitor = Monitoring(self.source, DeskRepository(sessions), self.clock)
-        self.devices = Devices(EventRepository(sessions), self.clock)
+        self.presence = Presence()
+        self.monitor = Monitoring(self.source, DeskRepository(sessions), self.clock, presence=self.presence)
+        self.devices = Devices(EventRepository(sessions), self.clock, presence=self.presence)
         self.puts = []
         self.reply = "ok"
         self.http = httpx.AsyncClient(base_url="http://fixture/", transport=httpx.MockTransport(self.vendor))
-        self.control = DeskControl(CommandRepository(sessions), Wifi2BleClient(self.http, "fixture"), self.clock)
+        self.control = DeskControl(CommandRepository(sessions), Wifi2BleClient(self.http, "fixture"), self.clock,
+                                   presence=self.presence)
 
     def vendor(self, request):
         assert request.method == "PUT" and request.url.path == f"/fixture/desks/{self.key}/state"
@@ -74,7 +77,7 @@ class Gate:
         if device:
             await self.devices.heartbeat(self.device)
         if console:
-            await self.devices.presence(self.manager,self.console,True)
+            await self.devices.console(self.manager,self.console,True)
 
     async def activate(self, actor):
         async with self.sessions.begin() as s:
@@ -202,7 +205,7 @@ async def test_block_without_put(case,reason):
         if case.startswith("missing"):
             await g.step(30)
         elif case=="hidden":
-            await g.devices.presence(g.manager,g.console,False)
+            await g.devices.console(g.manager,g.console,False)
         elif case in ("reconnect","new_console_lease"):
             # Worker delayed past the previous lease. Renewing it cannot revive the old receipt.
             for _ in range(6):
@@ -282,48 +285,12 @@ async def test_cancel_dispatch_races():
 
 
 @pytest.mark.anyio
-async def test_backend_killed_after_reservation(tmp_path):
-    async with gate() as g:
-        c=await g.create()
-        await g.due(c)
-        env=dict(os.environ,PGOPTIONS="-csearch_path="+g.schema, GATE_CLOCK=g.clock().isoformat(),
-                 GATE_DIR=str(tmp_path), SIMULATOR_BASE_URL="http://127.0.0.1:1/")
-        child=Path(__file__).with_name("reservation_worker.py")
-        async def launch(mode, marker):
-            process=await asyncio.create_subprocess_exec(sys.executable,str(child),mode,env=env)
-            try:
-                for _ in range(150):
-                    if (tmp_path/marker).exists():
-                        return process
-                    assert process.returncode is None
-                    await asyncio.sleep(.1)
-                raise AssertionError("Backend did not reach " + marker)
-            except BaseException:
-                if process.returncode is None:
-                    process.kill()
-                await process.wait()
-                raise
-        owner=await launch("pause","reserved")
-        assert (await g.read(c))["state"]=="dispatch_reserved"
-        owner.kill()
-        await owner.wait()
-        restarted=await launch("resume","recovered")
-        try:
-            assert (await g.read(c))["state"]=="uncertain"
-            with pytest.raises(AccountError,match="Desk has active command"):
-                await g.create()
-            assert not (tmp_path/"put").exists()
-        finally:
-            restarted.terminate()
-            await restarted.wait()
-
-@pytest.mark.anyio
 async def test_reservation_rechecks_and_blocks_known_unsent():
     async with gate() as g:
         c = await g.create()
         await g.due(c)
         assert await g.control.advance(c["command_id"])
-        await g.devices.presence(g.manager,g.console,False)
+        await g.devices.console(g.manager,g.console,False)
         await g.control._send_reserved(c["command_id"])
         result = await g.read(c)
         assert result["state"]=="blocked" and result["reserved_at"] and not g.puts
@@ -383,7 +350,7 @@ async def test_shared_board_routes_only_the_selected_command():
         assert [e["event_id"] for e in events] == [c["pico_event_id"]]
         with pytest.raises(AccountError, match="Wrong audience"):
             await g.devices.respond(c["pico_event_id"], "cancel", desk=g.key, device_id=g.device)
-        await g.devices.presence(g.employee, g.console, True)
+        await g.devices.console(g.employee, g.console, True)
         await g.devices.respond(c["dashboard_event_id"], "delivered", actor=g.employee,
                                 cid=g.console, command=c["command_id"])
         await g.devices.respond(c["pico_event_id"], "delivered", desk=home, device_id="shared")

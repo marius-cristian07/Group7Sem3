@@ -8,7 +8,7 @@ import logging
 from src.repositories.schedules import CleaningRun, Operation, RunDesk, Schedule
 from src.repositories.desks import StorageError
 from src.services.accounts import Accounts, AccountError
-from src.services.desk_control import (BEFORE_SEND, COUNTDOWN, FRESH_FOR, LEASE, RECEIPT_LIMIT,
+from src.services.desk_control import (BEFORE_SEND, COUNTDOWN, FRESH_FOR, RECEIPT_LIMIT,
                                        cancel_locked, command_receipt, deny, posture, STATIONARY)
 
 
@@ -41,13 +41,12 @@ def next_window(settings, after):
     raise ValueError("No matching weekday")
 
 
-async def operation_response(db,event,action,now,actor,cid,operation,device_id):
+async def operation_response(db,event,action,now,actor,cid,operation,device_id,presence):
     q = db.scheduling
     op = await q.get(Operation,event.operation_id)
     if actor:
-        seen = await db.console_seen(actor.session_id,cid)
         if (actor.role != "manager" or actor.session_id != op.session_id or operation != op.id
-                or event.audience != "dashboard" or not seen or seen + LEASE <= now):
+                or event.audience != "dashboard" or not presence.console(actor.session_id,cid).live(now)):
             deny(403,"wrong_operation_console")
     elif event.audience != "pico" or op.device_id != device_id:
         deny(403,"wrong_operation_device")
@@ -66,7 +65,7 @@ async def operation_response(db,event,action,now,actor,cid,operation,device_id):
         event.response,event.response_at = "cancel",now
     elif action == "delivered":
         for row in pending:
-            await command_receipt(db.commands,row,event,now,actor,cid)
+            await command_receipt(db.commands,row,event,now,actor,cid,presence)
         event.delivered_at = event.delivered_at or now
         if actor:
             await db.receipt(event.event_id,actor.session_id,cid,now)
