@@ -251,6 +251,26 @@ async def test_error_history_records_each_error_once(manager, desk, simulator, o
     assert len((await manager.get(f"/api/errors?desk_id={desk}")).json()["items"]) == 1
 
 
+async def test_error_seen_again_after_a_simulator_reset_is_recorded_again(manager, desk, simulator, office):
+    simulator.set(desk, errors=((120, 93),), activations=4)
+    await office.wait(seconds=1)
+
+    simulator.set(desk, activations=0)  # counters going down mean the simulator was reset
+    await office.wait(seconds=1)
+
+    errors = (await manager.get(f"/api/errors?desk_id={desk}")).json()["items"]
+    assert sorted(e["generation"] for e in errors) == [1, 2]
+
+
+async def test_claimants_midpoint_itself_counts_as_standing(alex, claimed_desk, simulator, office):
+    await alex.save_preferences(sit_mm=800, stand_mm=1000)
+    simulator.set(claimed_desk, height_mm=900)
+
+    await office.wait(seconds=1)
+
+    assert (await alex.desk(claimed_desk))["status"] == "standing"
+
+
 async def test_error_history_can_be_filtered_to_one_desk(manager, desk, simulator, office):
     simulator.set(desk, errors=((120, 93),))
     simulator.set("desk-5", errors=((300, 11),))

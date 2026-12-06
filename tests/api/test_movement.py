@@ -149,6 +149,17 @@ async def test_dashboard_confirming_a_warning_for_another_command_is_refused(ale
     assert response.status_code == 403
 
 
+async def test_dashboard_that_is_not_open_cannot_confirm_a_warning(alex, claimed_desk, office):
+    await alex.close_dashboard()
+    command = await start_move(alex, claimed_desk)
+    warning, = (await alex.get("/api/events")).json()["items"]
+
+    response = await alex.post(f"/api/events/{warning['event_id']}/delivered",
+                               {"console_id": alex.console_id, "command_id": command})
+
+    assert response.status_code == 403
+
+
 async def test_move_is_blocked_when_no_pico_is_connected(alex, claimed_desk, pico, office):
     pico.unplug()
     await office.wait(seconds=6)
