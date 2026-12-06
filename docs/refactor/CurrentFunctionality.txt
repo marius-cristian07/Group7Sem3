@@ -1,0 +1,57 @@
+Here is what the Group7Sem3 app does today, read from its routes, services and frontend.
+
+Accounts and roles
+
+Employees and managers sign in with email and password. Passwords use Argon2id, sessions are signed and requests are checked for CSRF and origin.
+Each person can save their own sitting height, standing height and sitting time limit in minutes.
+Managers can see the error history of desks. Only managers get the group, cleaning and schedule controls.
+
+Monitoring
+
+The backend reads desk data from the WiFi2BLE simulator: discovery, configuration, state, usage and errors. It stores it in PostgreSQL.
+The dashboard shows all seven desks at their saved floor-plan positions.
+Each desk shows its height, a posture (seated, standing, moving, error or unknown) and whether the data is fresh, stale or offline. Stale data stays visible during an outage and recovers when the desk returns.
+Collision, overload or lost-position flags put a desk into an error state and block movement.
+A reading is saved about once a minute. The API serves reading history, but the dashboard does not show it.
+
+Desk claims
+
+An employee claims one desk and can release it. A person holds one claim at a time, and a desk has one claimant at a time.
+
+Sitting reminders
+
+Continuous sitting by the claimant is timed against their limit. A yellow reminder follows on the Pico and the dashboard.
+It can be acknowledged or snoozed (10 minutes), and it survives a backend restart.
+
+Desk movement
+
+A claimed desk can be moved to another height.
+A red warning goes to the Pico and the dashboard, followed by a 10-second countdown. Cancelling during the countdown stops the move.
+The move is sent only after the warning has been received. If a desk's outcome is unknown after a crash or an ambiguous response, the command is marked uncertain. A manager can then check it and resolve it.
+Repeated requests with the same ID do not create duplicate moves.
+
+Manager group moves
+
+A manager can select one desk, several or all desks and send them to a height, with a warning and a cancel for the whole group. Each desk then shows its own result.
+
+Cleaning schedules
+
+A manager saves a schedule with weekdays, start and end times, a raise height (default 1150 mm) and a return height (default 720 mm). The timezone is fixed to Europe/Copenhagen.
+The manager can preview, edit and delete schedules, or use Run now.
+A run raises the eligible desks, then warns again and returns them. Each desk records why it succeeded, was skipped or failed. Runs and individual operations can be cancelled, and runs missed during downtime are handled.
+
+Pico and hardware
+
+One shared Pico serves the whole office, in one of two modes. In mock mode a container acts as the Pico. In physical mode a PicoBricks board connects through the USB bridge.
+A Pico that has not sent a heartbeat for six seconds shows as offline.
+On the board, the red LED and buzzer give the warning, and the button's short press cancels or acknowledges and long press snoozes. A flashing pixel on GP6 gives the yellow reminder.
+The operator needs to be an active session, because the single board follows whoever is the current operator.
+
+Operations
+
+The backend has live and ready health checks. Migrations run at startup, and the demo accounts are seeded by a repeatable script.
+tools/test-all.ps1 runs the whole test suite.
+
+Not verified: I ran the automated tests earlier (28 backend, 8 USB, 31 integration and 13 frontend). I have not tested the physical Pico or the browser flows myself.
+
+Not in the app: a reading-history view in the dashboard, more than one timezone, and a separate Pico for each desk.
