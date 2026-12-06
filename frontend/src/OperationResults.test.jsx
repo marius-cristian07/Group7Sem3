@@ -39,11 +39,25 @@ it('shows a desk skipped without a command with its reason and no cancel button'
     settings: { raise_mm: 1100, return_mm: null },
     desks: [{ desk_id: 'd1', raise: leg('skipped', 'warning_device_busy'), return: leg('pending') }] })
 
-  // Then the desk shows its name, state and reason, and offers nothing to cancel
+  // Then the desk shows its name and why it was skipped in plain words, and offers nothing to cancel
   const item = host.querySelector('.run-results li')
   expect(item.textContent).toContain('Desk One')
-  expect(item.textContent).toContain('Move · skipped warning device busy')
+  expect(item.textContent).toContain("Move Didn't move because the Pico was busy")
+  expect(item.textContent).not.toContain('warning_device_busy')
   expect(button('Cancel desk')).toBeUndefined()
+})
+
+it('says a desk already at the target height plainly, without the state code', async () => {
+  // Given a cleaning run whose raise found a desk already at that height
+  await show({ run_id: RUN, start_at: '2026-12-06T08:00:00Z', return_at: '2026-12-06T09:00:00Z', reason: null,
+    operations: {}, settings: { raise_mm: 1100, return_mm: 720 },
+    desks: [{ desk_id: 'd1', raise: leg('no_op', 'already_at_target', 'cmd-1'), return: leg('pending') }] })
+
+  // Then the raise reads as a sentence and the return is waiting
+  const item = host.querySelector('.run-results li')
+  expect(item.textContent).toContain('Up Already at that height')
+  expect(item.textContent).toContain('Back down Waiting to start')
+  expect(item.textContent).not.toContain('no_op')
 })
 
 it('cancels a desk still in its warning through its own command', async () => {

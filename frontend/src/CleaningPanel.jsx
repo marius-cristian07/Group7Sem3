@@ -52,7 +52,7 @@ export default function CleaningPanel({token, setSelected}) {
   return <section className="cleaning" aria-label="Cleaning schedules">
     <header className="section-head"><h2>Cleaning schedules</h2></header>
     <p className="meta">{!schedules ? (error ? null : 'Loading schedules…') : list.length
-      ? list.filter(s=>s.active).length + ' of ' + list.length + ' active. Times are Copenhagen time.'
+      ? list.filter(s=>s.active).length + ' of ' + list.length + ' active.'
       : 'None yet. A schedule raises every desk for the cleaners and returns it afterwards.'}</p>
     {list.length > 0 && <div className="schedule-pick"><label>Schedule <select value={editing} onChange={e=>{
       const s=list.find(row=>row.schedule_id===e.target.value)

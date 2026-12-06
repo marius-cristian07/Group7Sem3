@@ -20,16 +20,21 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('uses persisted coordinates, labels retained telemetry and selects by identity', () => {
+it('orders desks by their floor position, labels retained telemetry and selects by identity', () => {
+  // Given two desks listed out of floor order
   const select = vi.fn()
-  act(() => root.render(<FloorPlan desks={[data]} selected="a" onSelect={select} />))
-  const tile = host.querySelector('button')
-  expect(tile.style.gridColumn).toBe('3')
-  expect(tile.style.gridRow).toBe('2')
-  expect(tile.textContent).toContain('stale')
-  expect(tile.textContent).toContain('744 mm')
-  expect(tile.querySelector('time')).toBeNull()
-  act(() => tile.click())
+  const later = {...data, desk_id:'b', name:'Desk B', x:0, y:2}
+  act(() => root.render(<FloorPlan desks={[later, data]} selected="a" onSelect={select} />))
+
+  // Then they appear row by row, each with its retained reading and no timestamp
+  const tiles = [...host.querySelectorAll('button')]
+  expect(tiles.map(t => t.dataset.deskId)).toEqual(['a', 'b'])
+  expect(tiles[0].textContent).toContain('stale')
+  expect(tiles[0].textContent).toContain('744 mm')
+  expect(tiles[0].querySelector('time')).toBeNull()
+
+  // When a tile is clicked, Then that desk is selected by its ID
+  act(() => tiles[0].click())
   expect(select).toHaveBeenCalledWith('a')
 })
 
@@ -90,24 +95,28 @@ it('shows managers the desk ID and historical errors', () => {
 })
 
 it.each([
-  {holds: true, name: 'sees the My desk controls while holding a desk'},
-  {holds: false, name: 'sees no My desk controls without a desk'},
+  {holds: true, name: 'with a desk sees the same desk hero as an employee'},
+  {holds: false, name: 'without a desk sees how many desks are free, as an employee does'},
 ])('a manager $name', async ({holds}) => {
-  // Given a manager who does or does not hold a desk
-  vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:[{...data, status:'seated', claimed:holds, claimed_by_me:holds}],
-    monitoring:'online'})
+  // Given a manager who does or does not hold the only desk
+  vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:[{...data, status:'seated', claimed:holds, claimed_by_me:holds,
+    available_to_claim:!holds}], monitoring:'online'})
   vi.spyOn(api, 'fetchErrors').mockResolvedValue([])
   vi.spyOn(api, 'api').mockResolvedValue({items:[], sit_mm:720, stand_mm:1150, sit_limit_min:45})
 
   // When the dashboard opens
   await act(async () => root.render(<Dashboard session={{role:'manager'}} />))
 
-  // Then the My desk section with Stand and Sit shows only when they hold one
-  const section = host.querySelector('[aria-labelledby="my-desk-title"]')
-  expect(section !== null).toBe(holds)
+  // Then the hero shows their desk with the sitting timer and Stand and Sit, or the free-desk count
+  const headline = host.querySelector('h1').textContent
   if (holds) {
-    const labels = [...section.querySelectorAll('button.preset')].map(b => b.textContent)
+    expect(headline).toBe('Desk A')
+    expect(host.querySelector('.hero [aria-label="Sitting timer"]')).not.toBeNull()
+    const labels = [...host.querySelectorAll('.hero button.preset')].map(b => b.textContent)
     expect(labels).toEqual(['Stand 1150 mm', 'Sit 720 mm'])
+  } else {
+    expect(headline).toBe('1 of 1 desks are free')
+    expect(host.querySelector('.hero [aria-label="Desk movement"]')).toBeNull()
   }
 })
 

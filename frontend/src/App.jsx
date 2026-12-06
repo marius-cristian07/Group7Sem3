@@ -6,7 +6,7 @@ import MovementPanel from './MovementPanel'
 import EventPanel from './EventPanel'
 import AccountPanel, { Brand, DashboardHeader, Login, Ownership } from './AccountPanel'
 import { api, fetchDesks, fetchErrors } from './api'
-import FloorPlan, { deskName, needsAttention, StatusTag, Timestamp } from './FloorPlan'
+import FloorPlan, { deskName, StatusTag, Timestamp } from './FloorPlan'
 
 // Each request settles before the next refresh. Switching desks cancels its old detail requests.
 function useRefresh(load, id, revision = 0) {
@@ -101,50 +101,13 @@ function SittingTimer({ desk }) {
   </section>
 }
 
-function deviceLabel(desk, failed) {
-  if (!desk.warning_device) return 'No warning device'
-  return (desk.warning_device === 'mock' ? 'Simulated Pico' : 'Pico') +
-    (failed || !desk.warning_device_online ? ' offline' : ' online')
-}
-
-function Facts({ desks, floor }) {
-  const device = desks[0]
-  const deviceDown = device && (!device.warning_device || floor.failed || !device.warning_device_online)
-  return <ul className="facts">
-    {device && <li aria-label="Warning device" className={deviceDown ? 'tag tone-warning' : ''}>{deviceLabel(device, floor.failed)}</li>}
-  </ul>
-}
-
 function floorHeadline(floor, desks) {
   if (!floor.data) return floor.failed ? 'The desk service is unreachable' : 'Loading desks…'
   if (!desks.length) return 'No desks found yet'
   return null
 }
 
-function ManagerHero({ desks, floor, inspect, mine, session, refresh, command, presets }) {
-  const attention = desks.filter(needsAttention)
-  return <section className="hero on-ink" aria-labelledby="headline"><div className="wrap hero-grid">
-    <div className="hero-summary">
-      <h1 id="headline">{floorHeadline(floor, desks) ?? (attention.length
-        ? `${attention.length} of ${desks.length} desks need attention`
-        : `All ${desks.length} desks are reporting normally`)}</h1>
-      {desks.length > 0 && <Facts desks={desks} floor={floor} />}
-      {attention.length > 0 && <ul className="attention" aria-label="Desks needing attention">
-        {attention.map(d => <li key={d.desk_id}><button type="button" className="row-link" onClick={() => inspect(d.desk_id)}>
-          <span>{deskName(d)}</span><StatusTag status={d.active_fault ? 'error' : d.status} /></button></li>)}
-      </ul>}
-    </div>
-    {mine && <section className="my-desk" aria-labelledby="my-desk-title">
-      <h2 id="my-desk-title">My desk</h2>
-      <p className="hero-reading"><strong>{deskName(mine)}</strong> <span className="figure">{mine.height_mm ?? '—'}</span> mm <StatusTag status={mine.status} /></p>
-      <MovementPanel key={'move-' + mine.desk_id} desk={mine} manager={false} token={session.csrf_token}
-        command={command} refresh={refresh} presets={presets} />
-      <Ownership desk={mine} session={session} refresh={refresh} />
-    </section>}
-  </div></section>
-}
-
-function EmployeeHero({ desks, floor, mine, session, refresh, command, presets }) {
+function DeskHero({ desks, floor, mine, session, refresh, command, presets }) {
   if (!mine) {
     const free = desks.filter(d => d.available_to_claim).length
     return <section className="hero on-ink" aria-labelledby="headline"><div className="wrap">
@@ -181,19 +144,13 @@ export function Dashboard({ session, onLogout }) {
   const reviewCommand = useRefresh(loadCommand, manager ? desk?.latest_command_id : null, revision)
   const errors = useRefresh(fetchErrors, manager ? desk?.desk_id : null)
   const degraded = floor.data && (floor.failed || floor.data.monitoring === 'degraded')
-  function inspect(id) {
-    setSelected(id)
-    requestAnimationFrame(() => document.getElementById('inspector')?.scrollIntoView?.({block: 'nearest'}))
-  }
   return (
     <>
       <DashboardHeader token={session.csrf_token} onLogout={onLogout} />
       <EventPanel session={session} desks={desks} />
       <main>
-        {manager ? <ManagerHero desks={desks} floor={floor} inspect={inspect} mine={mine} session={session}
-            refresh={refresh} command={myCommand} presets={prefs.values} />
-          : <EmployeeHero desks={desks} floor={floor} mine={mine} session={session} refresh={refresh}
-              command={myCommand} presets={prefs.values} />}
+        <DeskHero desks={desks} floor={floor} mine={mine} session={session} refresh={refresh}
+          command={myCommand} presets={prefs.values} />
         {degraded && <p role="status" className="band notice"><span className="wrap">
           <strong>{floor.failed ? 'Connection lost.' : 'Monitoring interrupted.'}</strong>{' '}
           {floor.data?.diagnostic || 'Showing the last readings received.'}</span></p>}
