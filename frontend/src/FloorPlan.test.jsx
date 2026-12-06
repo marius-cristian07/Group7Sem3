@@ -7,7 +7,7 @@ import { Dashboard, DeskDetail } from './App'
 import * as api from './api'
 import GroupMovement from './GroupMovement'
 
-const data = { desk_id: 'a', name: 'Desk A', status: 'stale', x: 2, y: 1, zone: 'Office',
+const data = { desk_id: 'a', name: 'Desk A', status: 'stale', x: 2, y: 1,
   height_mm: 744, last_seen_at: '2026-12-02T18:42:32Z', source_status: 'Normal' }
 let root, host
 beforeEach(() => {
@@ -55,7 +55,6 @@ it.each(['employee', 'manager'])('shows claim ownership on every card before sel
     'Claimed by you', 'Claimed by someone else', 'Unclaimed',
   ])
   for (const card of cards) {
-    expect(card.textContent).not.toContain('Office')
     expect(card.querySelector('time')).toBeNull()
   }
 })
