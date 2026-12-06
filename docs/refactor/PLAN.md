@@ -1,6 +1,6 @@
 # Refactor plan (Phase 2) — for approval
 
-Status: **waiting for approval.** Nothing in this plan has been done yet. Phases 0 and 1 are done (see `BASELINE.md` and `docs/functionality-coverage.md`).
+Status: **approved 2026-12-06**, with one change: difference 3 in 2.1 is not accepted. `desks.last_lost_at` is added and the cleaning-return check keeps today's exact offline rule. All other [approve] items are approved. Phases 0 and 1 are done (see `BASELINE.md` and `docs/functionality-coverage.md`).
 
 Everything below keeps every behaviour that the Phase 1 suite (205 tests, all green on the current code) checks, except the items marked **[approve]**. Those change what the API returns or what the system does, and need your yes or no.
 
@@ -13,7 +13,7 @@ Grep counts are whole-word hits in `backend/src` / `frontend/src` / `tests/api`,
 | | Today | After |
 |---|---|---|
 | Tables | 19 | **11** |
-| Columns | 175 | **112** |
+| Columns | 175 | **113** |
 | Migrations | 7 (`001`..`007`) | 1 (`001_initial`) |
 | Endpoints removed | | 1 (`GET /api/desks/{id}/history`) |
 
@@ -31,12 +31,12 @@ Keeps the three CHECKs: normalised email, `role IN ('manager','employee')`, `680
 `id uuid PK`, `user_id FK users`, `expires_at` (indexed), `is_operator bool NOT NULL default false`.
 Partial unique index `uq_one_operator ON (is_operator) WHERE is_operator`: at most one operator.
 
-### `desks` (23)
+### `desks` (24)
 `id varchar PK` (the simulator's desk ID), `name`, `x`, `y` (`UNIQUE(x, y)`), `min_mm`, `max_mm`,
 current telemetry: `height_mm`, `speed_mm_s`, `source_status`, `position_lost`, `overload_up`, `overload_down`, `anti_collision`, `activations`, `sit_stand_count`,
 `generation int`, `continuity` (`CHECK IN ('unknown','fresh','stale','offline')`), `last_seen_at`,
 `read_started_at`, `prior_stationary_at` (kept, see 2.1),
-safety evidence that replaces `desk_readings`: `last_activity_at`, `last_fault_at`, `last_gap_at` (see 2.1).
+safety evidence that replaces `desk_readings`: `last_activity_at`, `last_fault_at`, `last_gap_at`, `last_lost_at` (see 2.1).
 
 ### `desk_errors` (5)
 Unchanged: `PK (desk_id, generation, source_time_s, error_code)`, `first_observed_at` (indexed). The composite key is what de-duplicates errors, so it stays instead of an `id` column. No bounding: the API already returns at most 200.
@@ -76,17 +76,18 @@ Per-desk results are the run's `desk_commands`. A desk that was skipped (no mana
 
 ### 2.1 How the move-safety checks work without `desk_readings`
 
-Three readers use reading history today. Each question can be answered from three timestamps that the poller updates on `desks` in the same transaction as the desk row:
+Three readers use reading history today. Each question can be answered from four timestamps that the poller updates on `desks` in the same transaction as the desk row:
 
 - `last_activity_at`: a fresh reading whose values (height, speed, flags, status, counters) differ from the stored ones, or whose posture is moving or error.
 - `last_fault_at`: a fresh reading whose posture is error.
 - `last_gap_at`: the desk turned stale, offline or unknown, or its generation changed.
+- `last_lost_at`: the desk turned offline or unknown (not merely stale).
 
 | Reader today | Question | New check |
 |---|---|---|
 | `DeskControl._interlock`: readings since `created_at` | Was the desk still and fresh the whole time since the request? | none of the three timestamps is after `created_at`, and the generation is unchanged |
 | `DeskControl._moving`: readings since `reserved_at` | Did it fault, or did we lose sight of it, while moving? | `last_fault_at > reserved_at` → `failed`; `last_gap_at > reserved_at` or generation changed → `uncertain` |
-| `superseded()` (before a cleaning return) | Has anything touched the desk since its raise settled? | `last_activity_at > settled_at` or `last_fault_at > settled_at` or generation changed. Claims and later commands are still checked as today. |
+| `superseded()` (before a cleaning return) | Has anything touched the desk since its raise settled? | `last_activity_at`, `last_fault_at` or `last_lost_at` after `settled_at`, or generation changed. Claims and later commands are still checked as today. |
 
 Because the stored values survive a stale period, the first reading after a gap is compared with the last one before it. An unobserved out-and-back move still shows up through the activation counter, which is today's reasoning.
 
@@ -95,7 +96,7 @@ Because the stored values survive a stale period, the first reading after a gap 
 **[approve] Small differences from reading history:**
 1. *Stricter:* before sending, a still desk whose stored values changed (for example its height changed between two readings without a moving reading) now counts as interrupted. Today only a reading whose posture is not seated or standing does.
 2. *Reason text:* if a fault appears and clears between two dispatch checks, a move fails as `observed_fault` even when the fault was a collision. If the desk is still in error when checked, the reason is `observed_collision` as today.
-3. *Relaxed:* for the cleaning return check, a desk that went **offline** and came back with the same height and counters is no longer treated as changed. Today only a stale gap is judged by the counters; offline always cancels the return. I think the counters are equally good evidence for both. If you prefer today's rule, I add a fourth timestamp (`last_lost_at`) and keep it exact.
+3. ~~*Relaxed:* offline judged by counters~~ **Not approved.** `last_lost_at` keeps today's rule: a desk that went offline or unknown after its raise settled is not returned; a desk that was only stale is judged by its values and counters.
 
 ---
 
@@ -106,7 +107,7 @@ Because the stored values survive a stale period, the first reading after a gap 
 | Old table | New | Reason |
 |---|---|---|
 | `desks` | `desks` | slimmed (below) |
-| `desk_readings` | **dropped** | allowed by the brief; safety evidence moves to 3 timestamps on `desks` (2.1) |
+| `desk_readings` | **dropped** | allowed by the brief; safety evidence moves to 4 timestamps on `desks` (2.1) |
 | `desk_errors` | `desk_errors` | unchanged |
 | `users`, `login_sessions` | same | PK renamed `id`; `is_operator` added |
 | `active_operator` | merged into `login_sessions.is_operator` | singleton table without FK |
@@ -122,7 +123,7 @@ Because the stored values survive a stale period, the first reading after a gap 
 
 ### Columns, table by table
 
-**`desks`** (27 → 23)
+**`desks`** (27 → 24)
 
 | Column | Decision | Evidence / reason |
 |---|---|---|
@@ -139,7 +140,7 @@ Because the stored values survive a stale period, the first reading after a gap 
 | `last_discovered_at` | **dropped** | 0 frontend hits; only written and returned |
 | `last_sample_at` | **dropped** | sampling cadence for `desk_readings` |
 | `source_epoch` | **dropped [approve]** | with `SIMULATOR_EPOCH`, a manual "I reset the simulator" label that bumps the generation. A real simulator restart already bumps it, because the counters go down. If they were 0, nothing moved, and any height change still counts as activity. No test needs it |
-| (new) `last_activity_at`, `last_fault_at`, `last_gap_at` | added | replace `desk_readings` (2.1) |
+| (new) `last_activity_at`, `last_fault_at`, `last_gap_at`, `last_lost_at` | added | replace `desk_readings` (2.1) |
 
 **`desk_readings`** (16): all dropped with the table.
 
@@ -300,13 +301,16 @@ Correctness state (claims, commands, reservations, notifications, episodes, runs
 5. **`.env` for the physical board** must get `PICO_DEVICE_ID` and `PICO_TOKEN` (section 6); otherwise the dashboard says "No warning device configured", and movement is blocked as today when no device is provisioned.
 6. **Group replay check.** Today a repeated group request conflicts if its saved JSON differs. After the change it conflicts if the target height or the set of desks differs. `{"all": true}` and an explicit list of all seven desks then count as the same request.
 
-### Decisions I need from you
+### Decisions (2026-12-06)
 
-All items marked **[approve]**, in short:
+1. Differences 1 and 2 in 2.1: approved. Difference 3: not approved; `last_lost_at` is added.
+2. Drop `desks.manufacturer`, `desks.zone`, `desks.source_epoch` (and `SIMULATOR_EPOCH`): approved.
+3. The response-field removals in 4.1: approved.
+4. Drop the `command_history` append-only trigger: approved.
+5. A restart during a countdown blocks the move: approved. The restart test and the out-and-back test are added before the schema change.
+6. Rename the Compose volume: approved.
 
-1. The three safety-evidence differences in 2.1 (or add `last_lost_at` to keep offline exact).
-2. Drop `desks.manufacturer`, `desks.zone`, `desks.source_epoch` (and `SIMULATOR_EPOCH`).
-3. The response-field removals in 4.1.
-4. Drop the `command_history` append-only trigger.
-5. A restart during a countdown blocks the move (section 5).
-6. Rename the Compose volume so existing installs start fresh without `down --volumes`.
+## 10. Notes added during Phase 3
+
+- **Order.** The restart test cannot pass while the leases are in PostgreSQL. Presence moves into memory in its own commit, together with the restart test, before the schema commit. That commit stops using `console_presence`, the lease columns of `pico_devices` and `desk_commands.console_session`/`console_id`; the schema commit then drops them.
+- **`GET /api/cleaning-runs/{id}` `settings`.** Today it echoes the JSON copy stored on the run (for a group move, `scope` and `raise_mm`; for a cleaning run, the schedule's whole settings). With the JSON column gone it becomes `{"raise_mm": …, "return_mm": …}` (`return_mm` null for a group move). Neither the frontend nor any test reads it. This was missing from 4.1.
