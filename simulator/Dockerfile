@@ -9,5 +9,6 @@ RUN mkdir config data
 
 EXPOSE 8000
 STOPSIGNAL SIGINT
-ENTRYPOINT ["python", "simulator/main.py"]
+# The simulator reads its keys from config/api_keys.json: write it from SIMULATOR_API_KEY at start.
+ENTRYPOINT ["sh", "-ec", "python -c 'import json, os; json.dump([os.environ[\"SIMULATOR_API_KEY\"]], open(\"config/api_keys.json\", \"w\"))' && exec python simulator/main.py \"$@\"", "simulator"]
 CMD ["--host", "0.0.0.0", "--port", "8000", "--desks", "7", "--speed", "1", "--no-user-simulation", "--desk-collision-chance", "0", "--desk-poweroff-chance", "0"]

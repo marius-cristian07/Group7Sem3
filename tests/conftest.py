@@ -536,9 +536,9 @@ def seed_demo_accounts(office, monkeypatch):
         for setting, name in (("MANAGER", "demo-manager"), ("EMPLOYEE_A", "demo-alex"), ("EMPLOYEE_B", "demo-sam")):
             monkeypatch.setenv(f"DEMO_{setting}_EMAIL", f"{name}@smartoffice.test")
             monkeypatch.setenv(f"DEMO_{setting}_PASSWORD", password)
-        # PLUMBING: the seeding entry point.
-        import seed_demo
-        await seed_demo.seed()
+        # PLUMBING: the seeding step the backend runs at startup (python -m src.demo).
+        from src.demo import seed as seed_at_startup
+        await seed_at_startup(office.app.state.database.sessions)
     return seed
 
 

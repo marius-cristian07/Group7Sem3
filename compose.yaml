@@ -2,9 +2,9 @@ services:
   database:
     image: postgres:17.9-bookworm@sha256:47f917f7409eacd22fc5dfb1dee634e1b55cf0c01d1a7eb701be2227a03e0641
     environment:
-      POSTGRES_DB: ${DB_NAME:?configure DB_NAME}
-      POSTGRES_USER: ${DB_USER:?configure DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?configure DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:-smartoffice}
+      POSTGRES_USER: ${DB_USER:-smartoffice}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-smartoffice-dev-password}
     volumes:
       - smartoffice_db:/var/lib/postgresql/data
     healthcheck:
@@ -15,13 +15,8 @@ services:
 
   simulator:
     build: ./simulator
-    volumes:
-      - type: bind
-        source: ./.local/api_keys.json
-        target: /opt/wifi2ble/config/api_keys.json
-        read_only: true
-        bind:
-          create_host_path: false
+    environment:
+      SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:-dev-only-simulator-key}
     stop_signal: SIGINT
     stop_grace_period: 15s
     healthcheck:
@@ -47,22 +42,25 @@ services:
       database:
         condition: service_healthy
     environment:
-      DB_NAME: ${DB_NAME:?configure DB_NAME}
-      DB_USER: ${DB_USER:?configure DB_USER}
-      DB_PASSWORD: ${DB_PASSWORD:?configure DB_PASSWORD}
+      DB_NAME: ${DB_NAME:-smartoffice}
+      DB_USER: ${DB_USER:-smartoffice}
+      DB_PASSWORD: ${DB_PASSWORD:-smartoffice-dev-password}
       DB_HOST: database
-      SIMULATOR_BASE_URL: ${SIMULATOR_BASE_URL:?configure SIMULATOR_BASE_URL}
-      SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:?configure SIMULATOR_API_KEY}
-      DEMO_MANAGER_EMAIL: ${DEMO_MANAGER_EMAIL:-}
-      DEMO_MANAGER_PASSWORD: ${DEMO_MANAGER_PASSWORD:-}
-      DEMO_EMPLOYEE_A_EMAIL: ${DEMO_EMPLOYEE_A_EMAIL:-}
-      DEMO_EMPLOYEE_A_PASSWORD: ${DEMO_EMPLOYEE_A_PASSWORD:-}
-      DEMO_EMPLOYEE_B_EMAIL: ${DEMO_EMPLOYEE_B_EMAIL:-}
-      DEMO_EMPLOYEE_B_PASSWORD: ${DEMO_EMPLOYEE_B_PASSWORD:-}
-      PICO_MODE: ${PICO_MODE:-physical}
-      PICO_DEVICE_ID: ${PICO_DEVICE_ID:-}
-      PICO_TOKEN: ${PICO_TOKEN:-}
-      APP_SECRET: ${APP_SECRET:?configure APP_SECRET}
+      SIMULATOR_BASE_URL: ${SIMULATOR_BASE_URL:-http://simulator:8000/api/v2/}
+      SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:-dev-only-simulator-key}
+      # Demo accounts, created at startup. Set all six to empty in .env to create none.
+      DEMO_MANAGER_EMAIL: ${DEMO_MANAGER_EMAIL-manager@smartoffice.test}
+      DEMO_MANAGER_PASSWORD: ${DEMO_MANAGER_PASSWORD-demo-manager-password}
+      DEMO_EMPLOYEE_A_EMAIL: ${DEMO_EMPLOYEE_A_EMAIL-alex@smartoffice.test}
+      DEMO_EMPLOYEE_A_PASSWORD: ${DEMO_EMPLOYEE_A_PASSWORD-demo-alex-password}
+      DEMO_EMPLOYEE_B_EMAIL: ${DEMO_EMPLOYEE_B_EMAIL-sam@smartoffice.test}
+      DEMO_EMPLOYEE_B_PASSWORD: ${DEMO_EMPLOYEE_B_PASSWORD-demo-sam-password}
+      PICO_MODE: ${PICO_MODE:-mock}
+      PICO_DEVICE_ID: ${PICO_DEVICE_ID:-picobricks}
+      PICO_TOKEN: ${PICO_TOKEN:-dev-only-pico-token-not-for-production-000}
+      # ENV=production refuses the committed APP_SECRET, PICO_TOKEN and demo passwords.
+      ENV: ${ENV:-development}
+      APP_SECRET: ${APP_SECRET:-dev-only-app-secret-not-for-production-0000}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     healthcheck:
@@ -88,10 +86,13 @@ services:
     profiles: [mock]
     image: python:3.13.7-slim@sha256:5f55cdf0c5d9dc1a415637a5ccc4a9e18663ad203673173b8cda8f8dcacef689
     stdin_open: true
+    environment:
+      BACKEND_URL: http://backend:8000
+      PICO_DEVICE_ID: ${PICO_DEVICE_ID:-picobricks}
+      PICO_TOKEN: ${PICO_TOKEN:-dev-only-pico-token-not-for-production-000}
     volumes:
       - ./tools/mock-pico/main.py:/mock.py:ro
-      - ./.local/mock.json:/binding.json:ro
-    command: [python, -u, /mock.py, /binding.json]
+    command: [python, -u, /mock.py]
 
   # Tests: docker compose -p smartoffice-test --profile test run --rm --build tests
   test-database:

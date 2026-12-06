@@ -28,7 +28,7 @@ from src.repositories.database import Database
 from src.repositories.desks import DeskRepository, StorageError
 from src.services.monitoring import Monitoring, UnknownDesk
 from src.services.presence import Presence
-from src.config import pico_settings
+from src.config import app_secret, pico_settings
 
 
 def create_app(source=None, clock=None, background=True):
@@ -94,7 +94,7 @@ def create_app(source=None, clock=None, background=True):
     async def account_error(request, exc):
         return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status)
 
-    accounts = Accounts(AccountRepository(database.sessions), os.environ["APP_SECRET"], **clocked)
+    accounts = Accounts(AccountRepository(database.sessions), app_secret(), **clocked)
     auth = BrowserAuth(accounts)
     devices = Devices(EventRepository(database.sessions), presence=presence, pico=pico, **clocked)
     # The loops' single steps, so tests can run them under a fake clock.

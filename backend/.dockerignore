@@ -2,12 +2,9 @@
 !requirements.txt
 !requirements-dev.txt
 !alembic.ini
-!seed_demo.py
 !migrations/
 !migrations/**
 !src/
 !src/**
-!tests/
-!tests/**
 **/__pycache__/
 **/*.pyc

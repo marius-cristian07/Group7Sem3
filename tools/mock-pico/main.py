@@ -1,17 +1,16 @@
-"""Run with a private JSON binding. Type short or long followed by Enter to simulate a press."""
+"""The simulated shared Pico. Settings come from the environment (compose.yaml, profile mock).
+Type short or long followed by Enter to simulate a press."""
 import http.client
 import json
+import os
 import queue
 import sys
 import threading
 import time
-from pathlib import Path
 from urllib.parse import urlsplit
 
 
 def run(config):
-    if config.get("kind") != "mock":
-        raise ValueError("Provision a mock profile to run the simulated Pico")
     origin = urlsplit(config["backend_url"])
     path = "/api/pico/" + config["device_id"]
     def request(endpoint, body=None):
@@ -80,4 +79,5 @@ def run(config):
 
 
 if __name__ == "__main__":
-    run(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
+    run(dict(backend_url=os.environ.get("BACKEND_URL", "http://backend:8000"),
+             device_id=os.environ["PICO_DEVICE_ID"], token=os.environ["PICO_TOKEN"]))

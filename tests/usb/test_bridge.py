@@ -62,13 +62,12 @@ def reply(fields, action="", device="picobricks"):
 
 class BridgeTests(unittest.TestCase):
     def test_cancel_survives_lost_http_reply_and_host_restart(self):
-        config = {"device_id":"test", "token":"fixture", "kind":"physical", "backend_url":"http://localhost:8000"}
         with tempfile.TemporaryDirectory() as directory:
-            first = bridge.Backend(config, Path(directory))
+            first = bridge.Backend("test", "fixture", Path(directory))
             with patch.object(first,"request",side_effect=bridge.BackendUnavailable("offline")):
                 with self.assertRaises(bridge.BackendUnavailable):
                     first.response(EID,"cancel")
-            restarted = bridge.Backend(config,Path(directory))
+            restarted = bridge.Backend("test", "fixture", Path(directory))
             with patch.object(restarted,"request",return_value=(200,{})) as post:
                 restarted.retry_cancel()
                 restarted.retry_cancel()
@@ -129,6 +128,52 @@ class BridgeTests(unittest.TestCase):
         bridge.sync(port, bridge.Frames(), api)
         self.assertEqual(port.sent[-1][2:], ["", "idle", "0"])
         self.assertEqual([route for route, _ in api.calls], ["heartbeat", "events?first=true"])
+
+
+class SettingsTests(unittest.TestCase):
+    def test_settings_in_env_file_are_used(self):
+        # Given an .env file that selects the physical Pico on another backend port
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / ".env"
+            env.write_text("PICO_MODE=physical\nBACKEND_PORT=18000\n# PICO_SERIAL_PORT=COM7\n", encoding="utf-8")
+
+            # When the bridge reads its settings
+            values = bridge.settings(env, environ={})
+
+        # Then it uses them, and the defaults for the rest
+        self.assertEqual((values["PICO_MODE"], values["BACKEND_PORT"], values["PICO_SERIAL_PORT"]),
+                         ("physical", "18000", "auto"))
+
+    def test_environment_overrides_the_env_file(self):
+        # Given an .env file and an environment that disagree on the port
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / ".env"
+            env.write_text("BACKEND_PORT=18000\n", encoding="utf-8")
+
+            # When the bridge reads its settings
+            values = bridge.settings(env, environ={"BACKEND_PORT": "28000"})
+
+        # Then the environment wins, as it does for Docker Compose
+        self.assertEqual(values["BACKEND_PORT"], "28000")
+
+    def test_defaults_match_compose(self):
+        # Given compose.yaml's defaults, When compared with the bridge's,
+        # Then the bridge and the backend agree on a fresh clone with no .env
+        compose = (Path(__file__).resolve().parents[2] / "compose.yaml").read_text(encoding="utf-8")
+        for name in ("PICO_DEVICE_ID", "PICO_TOKEN", "BACKEND_PORT", "FRONTEND_PORT", "PICO_MODE"):
+            self.assertIn("${%s:-%s}" % (name, bridge.DEFAULTS[name]), compose)
+
+    def test_second_bridge_is_refused(self):
+        # Given one bridge holding the lock
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory) / "usb_bridge.lock"
+            first = bridge.single_instance(lock)
+            try:
+                # When a second one starts, Then it stops with a message
+                with self.assertRaises(SystemExit):
+                    bridge.single_instance(lock)
+            finally:
+                first.close()
 
 
 if __name__ == "__main__":

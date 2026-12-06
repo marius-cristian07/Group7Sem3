@@ -4,24 +4,19 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     env:
-      PICO_MODE: mock
       COMPOSE_PROJECT_NAME: smartoffice-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m pip install pyserial==3.5
-      - run: python3 -m unittest discover -s tests/usb
-      - run: python3 tools/configure.py
       - run: docker compose config --quiet
-      # API and unit tests against their own PostgreSQL (see compose.yaml, profile test).
-      - run: docker compose -p smartoffice-ci-test-${{ github.run_id }} --profile test run --rm --build tests
-      - run: docker compose -p smartoffice-ci-test-${{ github.run_id }} --profile test run --rm --build frontend-tests
-      # The app starts, applies its migration and matches its models.
-      - run: docker compose up -d --build --wait --wait-timeout 120
-      - run: docker compose exec -T backend python seed_demo.py
-      - run: docker compose exec -T backend alembic current
+      # The same test command as on a developer machine.
+      - run: docker compose -p smartoffice-test --profile test run --rm --build tests
+      - run: docker compose -p smartoffice-test --profile test run --rm --build frontend-tests
+      - run: python3 -m pip install -r tools/requirements.txt && python3 -m unittest discover -s tests/usb
+      # A fresh checkout starts with no setup step.
+      - run: docker compose --profile mock up -d --build --wait --wait-timeout 180
       - run: docker compose exec -T backend alembic check
       - run: docker compose exec -T frontend npm run build
       - if: always()
         run: |
-          docker compose down --volumes
-          docker compose -p smartoffice-ci-test-${{ github.run_id }} --profile test down --volumes
+          docker compose --profile mock down --volumes
+          docker compose -p smartoffice-test --profile test down --volumes
