@@ -1,3 +1,5 @@
+NOTE: This describes the app before the refactor (December 2026). For what changed since, see docs/refactor/CHANGES.md.
+
 Here is what the Group7Sem3 app does today, read from its routes, services and frontend.
 
 Accounts and roles

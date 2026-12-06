@@ -129,6 +129,12 @@ services:
       SIMULATOR_API_KEY: not-used-by-tests
       APP_SECRET: test-only-secret
       PICO_MODE: mock
+      # Only for the opt-in smoke test (tests/stack), which signs in to a running stack as the demo people.
+      STACK_URL: http://backend:8000
+      DEMO_MANAGER_EMAIL: ${DEMO_MANAGER_EMAIL-manager@smartoffice.test}
+      DEMO_MANAGER_PASSWORD: ${DEMO_MANAGER_PASSWORD-demo-manager-password}
+      DEMO_EMPLOYEE_A_EMAIL: ${DEMO_EMPLOYEE_A_EMAIL-alex@smartoffice.test}
+      DEMO_EMPLOYEE_A_PASSWORD: ${DEMO_EMPLOYEE_A_PASSWORD-demo-alex-password}
     volumes:
       - ./tests:/tests:ro
       # The USB bridge's unit tests import tools/usb_bridge.py and compare its defaults with compose.yaml.

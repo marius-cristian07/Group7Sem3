@@ -50,6 +50,10 @@ a fake desk simulator, a fake Pico and a controllable clock. The second runs the
 run in containers, so they work the same on Windows, macOS and Linux, and next to a running app. CI
 (`.github/workflows/ci.yml`) runs the same commands, then starts the app and runs `alembic check`.
 
+An opt-in smoke test checks a running stack end to end: with `docker compose --profile mock up -d --build --wait`
+running, `docker compose --profile test run --rm --no-deps tests python -m pytest -m stack /tests/stack` signs in
+as the demo manager and employee and moves one desk on the simulator through the warning and countdown.
+
 Tests have plain-language names and a Given/When/Then shape. `docs/functionality-coverage.md` maps each
 required behaviour to the tests that prove it.
 
