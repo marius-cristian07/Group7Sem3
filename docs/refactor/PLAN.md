@@ -287,7 +287,7 @@ Correctness state (claims, commands, reservations, notifications, episodes, runs
 | `test_migration.py` | removed (brief); replaced by the per-worker `alembic upgrade head` + an `alembic check` test |
 | `backend/tests/test_accounts.py` | claim eligibility and midpoint → `api/test_claims.py`, `api/test_monitoring.py`. **To add:** `test_session_cookie_is_secure_over_https` |
 | `backend/tests/test_monitoring.py` | posture precedence → `api/test_monitoring.py`. **To add:** `test_one_failing_desk_does_not_stop_the_others` (API), unit tests for simulator payload validation and for database URL escaping |
-| `tests/usb/test_bridge.py` | kept; becomes pure unit tests in Phase 5 |
+| `tests/usb/test_bridge.py` | moved to `tests/unit/test_usb_bridge.py` (Phase 5), every assertion kept |
 | Playwright and physical gates | deleted (brief default 6); not part of any run today |
 
 ---
@@ -331,7 +331,7 @@ Correctness state (claims, commands, reservations, notifications, episodes, runs
 
 ## 12. Phase 5 list
 
-1. Fold `tests/usb` into the `tests` service as plain unit tests (frame parsing needs no serial port), so CI runs one command plus the short checks.
+1. **Done.** `tests/usb` folded into `tests/unit/test_usb_bridge.py`; the `tests` service mounts `tools/` and `compose.yaml` and installs `pyserial`. `pytest` and its dependencies moved from `requirements.txt` to `requirements-dev.txt`.
 2. **Optional end-to-end stack smoke test** (pytest marker `stack`, not in the default run): against a running `docker compose --profile mock up` stack, sign in as the demo manager and an employee, list the 7 desks, see the mock Pico online, and move one desk on the simulator through the warning and countdown. This is the check done by hand in Phase 3 and 4 (`smartoffice-check`, `smartoffice-fresh`).
 3. Frontend component tests where the API changed; finish the coverage table, including the `test-all.ps1` row.
 4. Rewrite `README.md` (about 100 lines; quick start, mock and physical, tests, layout), moving or deleting the stage logs; it still describes the deleted scripts. Add `docs/ARCHITECTURE.md` with the Mermaid `erDiagram`, and `docs/refactor/CHANGES.md` listing every removed feature, endpoint, table and script.

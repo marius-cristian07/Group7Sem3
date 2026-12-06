@@ -1,3 +1,9 @@
 # Test-only packages, installed in the `tests` image stage. The app's own packages are in requirements.txt.
 execnet==2.1.1
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+pyserial==3.5
 pytest-xdist==3.8.0
+pytest==9.0.2

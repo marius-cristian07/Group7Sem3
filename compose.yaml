@@ -131,6 +131,9 @@ services:
       PICO_MODE: mock
     volumes:
       - ./tests:/tests:ro
+      # The USB bridge's unit tests import tools/usb_bridge.py and compare its defaults with compose.yaml.
+      - ./tools:/tools:ro
+      - ./compose.yaml:/compose.yaml:ro
     # Each pytest worker builds its own database from the migrations.
     command: ["python", "-m", "pytest", "-p", "no:cacheprovider", "-n", "auto", "/tests/api", "/tests/unit"]
 

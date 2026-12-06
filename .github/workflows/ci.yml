@@ -11,7 +11,6 @@ jobs:
       # The same test command as on a developer machine.
       - run: docker compose -p smartoffice-test --profile test run --rm --build tests
       - run: docker compose -p smartoffice-test --profile test run --rm --build frontend-tests
-      - run: python3 -m pip install -r tools/requirements.txt && python3 -m unittest discover -s tests/usb
       # A fresh checkout starts with no setup step.
       - run: docker compose --profile mock up -d --build --wait --wait-timeout 180
       - run: docker compose exec -T backend alembic check
