@@ -92,5 +92,50 @@ services:
       - ./.local/mock.json:/binding.json:ro
     command: [python, -u, /mock.py, /binding.json]
 
+  # Tests: docker compose -p smartoffice-test --profile test run --rm --build tests
+  test-database:
+    profiles: [test]
+    image: postgres:17.9-bookworm@sha256:47f917f7409eacd22fc5dfb1dee634e1b55cf0c01d1a7eb701be2227a03e0641
+    environment:
+      POSTGRES_DB: smartoffice_test
+      POSTGRES_USER: smartoffice_test
+      POSTGRES_PASSWORD: smartoffice_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    # Throwaway data in memory: no need to flush it to disk.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartoffice_test -d smartoffice_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  tests:
+    profiles: [test]
+    build:
+      context: ./backend
+      target: tests
+    depends_on:
+      test-database:
+        condition: service_healthy
+    environment:
+      DB_HOST: test-database
+      DB_NAME: smartoffice_test
+      DB_USER: smartoffice_test
+      DB_PASSWORD: smartoffice_test
+      SIMULATOR_BASE_URL: http://simulator.invalid/
+      SIMULATOR_API_KEY: not-used-by-tests
+      APP_SECRET: test-only-secret
+      PICO_MODE: mock
+    volumes:
+      - ./tests:/tests:ro
+    # Each pytest worker builds its own database from the migrations.
+    command: ["python", "-m", "pytest", "-p", "no:cacheprovider", "-n", "auto", "/tests/api", "/tests/unit"]
+
+  frontend-tests:
+    profiles: [test]
+    build: ./frontend
+    command: ["npm", "test", "--", "--run"]
+
 volumes:
   postgres_data:

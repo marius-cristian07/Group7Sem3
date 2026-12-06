@@ -1,5 +1,6 @@
 **
 !requirements.txt
+!requirements-dev.txt
 !alembic.ini
 !seed_demo.py
 !migrations/
