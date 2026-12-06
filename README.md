@@ -23,6 +23,8 @@ git clone https://github.com/marius-cristian07/Group7Sem3.git
 cd Group7Sem3
 ~~~
 
+To share the project use `git archive --format=zip -o SmartOffice.zip HEAD`, so .env, .local and .vs are never included.
+
 **Software demonstration with the simulated Pico.** On the first run, execute the following from the repository root. Configuration generates per-checkout passwords, simulator credentials and a session secret. Keep `.env` and `.local/` private. Read the manager or employee email and password from your own `.env`. The backend upgrades PostgreSQL at startup. Seeding the three accounts is repeatable.
 
 ~~~powershell
