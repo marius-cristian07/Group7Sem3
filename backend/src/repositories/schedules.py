@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, select, text, or_
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, UniqueConstraint, select, text, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -33,7 +33,9 @@ class CleaningRun(Base):
 
 class Operation(Base):
     __tablename__ = "warning_operations"
-    __table_args__ = (UniqueConstraint("run_id","leg"),)
+    __table_args__ = (UniqueConstraint("run_id","leg"),
+                      CheckConstraint("leg IN ('raise','return')", name="ck_warning_operations_leg"),
+                      CheckConstraint("target_mm > 0", name="ck_warning_operations_target_mm"))
     id: Mapped[UUID] = mapped_column(primary_key=True)
     run_id: Mapped[UUID] = mapped_column(ForeignKey("cleaning_runs.id"))
     leg: Mapped[str]

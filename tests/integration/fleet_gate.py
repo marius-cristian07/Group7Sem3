@@ -338,8 +338,8 @@ def run(scratch):
         assert read(error_path)["items"] == errors
         assert read("/api/users/me/preferences")["sit_limit_min"] == 37
         assert desks()[migrating_claim]["claimed_by_me"]
-        assert compose("exec", "-T", "backend", "alembic", "current") == "007 (head)"
-        print("Restart: revision 007, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
+        assert compose("exec", "-T", "backend", "alembic", "current") == "008 (head)"
+        print("Restart: revision 008, session, preferences, claim, offline history row and first-observed errors preserved", flush=True)
     finally:
         compose("down", "--volumes")
         assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == fixture_hash

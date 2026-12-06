@@ -19,7 +19,7 @@ class Database:
         try:
             async with self.sessions() as session:
                 revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
-                if revision != "007":
+                if revision != "008":
                     return False
                 await session.execute(select(Desk).limit(0))
                 await session.execute(select(DeskReading).limit(0))
