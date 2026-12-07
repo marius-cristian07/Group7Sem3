@@ -17,6 +17,9 @@ services:
     build: ./simulator
     environment:
       SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:-dev-only-simulator-key}
+      # Desk errors for testing, in percent; 0 is off. See README "Testing with desk errors".
+      SIMULATOR_COLLISION_CHANCE: ${SIMULATOR_COLLISION_CHANCE:-0}
+      SIMULATOR_POWEROFF_CHANCE: ${SIMULATOR_POWEROFF_CHANCE:-0}
     stop_signal: SIGINT
     stop_grace_period: 15s
     healthcheck:

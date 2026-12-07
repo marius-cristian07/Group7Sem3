@@ -85,13 +85,46 @@ it('cancels the old detail request and ignores its late response after selection
   expect(host.querySelector('article[aria-label^="Details"]').textContent).toContain('No recorded errors.')
 })
 
-it('shows managers the desk ID and historical errors', () => {
+it('shows managers the desk ID and explains each recorded error in plain words', () => {
+  // Given a desk with one collision recorded two minutes into its own clock
   const errors = { data: [{generation:1, source_time_s:120, error_code:93, first_observed_at:data.last_seen_at}] }
-  act(() => root.render(<DeskDetail desk={data} manager errors={errors} />))
+  act(() => root.render(<DeskDetail desk={{...data, generation:1}} manager errors={errors} />))
+
+  // Then the manager sees the desk ID and what happened, without codes or internal counters
   expect(host.querySelector('dl').textContent).toContain('Desk IDa')
-  expect(host.querySelector('li').textContent).toContain('source 120 s, generation 1')
-  expect(host.querySelector('li').textContent).not.toContain('E93')
+  const row = host.querySelector('li').textContent
+  expect(row).toContain('Collision')
+  expect(row).toContain('The desk hit something while moving and stopped.')
+  expect(row).toContain('desk clock 2 min 0 s')
+  for (const hidden of ['E93', 'generation', 'source 120']) expect(row).not.toContain(hidden)
   expect(host.textContent).not.toContain('Reading history')
+})
+
+it('marks errors from before the desk was last reset', () => {
+  // Given a desk on its second run whose error dates from the first
+  const errors = { data: [{generation:1, source_time_s:45, error_code:93, first_observed_at:data.last_seen_at}] }
+  act(() => root.render(<DeskDetail desk={{...data, generation:2}} manager errors={errors} />))
+
+  // Then the error says it is from before the reset
+  expect(host.querySelector('li').textContent).toContain('desk clock 45 s · before the desk was last reset')
+})
+
+it('names an error code it does not know instead of hiding it', () => {
+  const errors = { data: [{generation:1, source_time_s:3900, error_code:7, first_observed_at:data.last_seen_at}] }
+  act(() => root.render(<DeskDetail desk={{...data, generation:1}} manager errors={errors} />))
+
+  const row = host.querySelector('li').textContent
+  expect(row).toContain('The desk reported error code 7.')
+  expect(row).toContain('desk clock 1 h 5 min')
+})
+
+it('tells managers when a desk is in a collision right now', () => {
+  // Given a desk whose collision flag is up
+  const desk = {...data, generation:1, active_fault:true, anti_collision:true, source_status:'Collision'}
+  act(() => root.render(<DeskDetail desk={desk} manager errors={{data: []}} />))
+
+  // Then the panel says so and that the desk will not move
+  expect(host.querySelector('.history').textContent).toContain("Collision right now. This desk won't move until it clears.")
 })
 
 it.each([

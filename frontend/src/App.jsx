@@ -54,6 +54,21 @@ function usePreferences() {
 const loadCommand = (id, signal) => api('commands/' + id, {signal})
 const loadFloor = (_, signal) => fetchDesks(signal)
 
+// What a desk error means, in plain words. The simulator reports collisions as code 93.
+const errorTexts = {93: ['Collision', 'The desk hit something while moving and stopped.']}
+const errorText = code => errorTexts[code] ?? ['Desk error', 'The desk reported error code ' + code + '.']
+function faultName(desk) {
+  if (desk.anti_collision || desk.source_status === 'Collision') return 'Collision'
+  if (desk.position_lost) return 'Position lost'
+  if (desk.overload_up || desk.overload_down) return 'Overloaded'
+  return 'Desk error'
+}
+// The desk's own clock, in seconds since it started.
+function clock(seconds) {
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60)
+  return h ? `${h} h ${m} min` : m ? `${m} min ${seconds % 60} s` : `${seconds} s`
+}
+
 export function DeskDetail({ desk, errors, manager, children }) {
   return (
     <article className="inspector" id="inspector" aria-label={'Details for ' + deskName(desk)}>
@@ -70,13 +85,16 @@ export function DeskDetail({ desk, errors, manager, children }) {
       </dl>
       {children}
       {manager && <section className="history" aria-label="Error history">
-        <h3>Error history</h3>
+        <h3>Error history{errors.data?.length > 0 && <span className="meta"> {errors.data.length} recorded</span>}</h3>
+        {desk.active_fault && <p className="tone-danger-text">{faultName(desk)} right now. This desk won't move until it clears.</p>}
         {errors.failed && <p role="status" className="tone-warning-text">Error history is unavailable. Retrying.</p>}
-        {errors.data ? (errors.data.length ? <ul>{errors.data.map(e =>
-            <li key={[e.generation, e.source_time_s, e.error_code].join('/')}>
-              <Timestamp value={e.first_observed_at} />
-              <span className="meta">source {e.source_time_s} s, generation {e.generation}</span>
-            </li>)}</ul> : <p>No recorded errors.</p>)
+        {errors.data ? (errors.data.length ? <ul>{errors.data.map(e => {
+            const [title, explanation] = errorText(e.error_code)
+            return <li key={[e.generation, e.source_time_s, e.error_code].join('/')}>
+              <strong>{title}</strong> <span>{explanation}</span>
+              <span className="meta">First seen <Timestamp value={e.first_observed_at} /> · desk clock {clock(e.source_time_s)}
+                {e.generation < desk.generation && ' · before the desk was last reset'}</span>
+            </li>})}</ul> : <p>No recorded errors.</p>)
           : !errors.failed && <p className="meta">Loading error history…</p>}
       </section>}
     </article>

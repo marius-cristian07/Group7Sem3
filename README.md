@@ -40,6 +40,25 @@ copy `.env.example` to `.env` and edit it. The committed secrets are for local d
 **Accounts.** The database migration creates the three demo accounts above. Passwords are stored as plain
 text in the `users.password` column on purpose: this is a local demo, not for production.
 
+## Testing with desk errors
+
+The simulator can make desks collide and switch off. Both are off by default. To turn them on, add to `.env`:
+
+```
+SIMULATOR_COLLISION_CHANCE=10
+SIMULATOR_POWEROFF_CHANCE=5
+```
+
+then start as usual with `docker compose --profile mock up --build`. Set both back to `0` (or delete the lines)
+and start again to turn them off.
+
+- **Collision** (percent, checked every second a desk moves): the desk stops where it is and shows *Error*. It
+  appears in the manager's Error history. The app will not move a desk in error, so it stays blocked until you
+  reset the simulator: `docker compose up -d --force-recreate simulator`. The same seven desks come back at
+  680 mm, and older errors are marked "before the desk was last reset".
+- **Power-off** (percent, checked every 5 s): one random desk disappears for 5 to 120 minutes and shows
+  *offline*. Resetting the simulator brings it back too.
+
 ## Running the tests
 
 ```
@@ -116,6 +135,9 @@ laptop. `python embedded/bench.py` builds the hardware bring-up bench and loads 
   seeding step are gone; delete any `DEMO_*` lines from your `.env`. A database created before this change still
   has the old `password_hash` column: recreate it with `docker compose --profile mock down --volumes` (this deletes
   its data) and start again.
+- **The simulator always starts the same seven desks** (`simulator/start.py` fixes its random seed), so restarting it
+  no longer adds new desks. A database from before keeps the old random desks as *offline* tiles; recreate it to
+  remove them. Desk errors are off unless `SIMULATOR_COLLISION_CHANCE` / `SIMULATOR_POWEROFF_CHANCE` are set.
 - **`DELETE /api/schedules/{id}` now deletes the schedule.** It used to only disable it; disable one with
   `PUT /api/schedules/{id}` and `"active": false`. Runs of a deleted schedule stay in Recent moves.
 - **Removed from the API:** `GET /api/desks/{id}/history` (reading history is no longer stored), diagnostic events,
