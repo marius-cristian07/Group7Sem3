@@ -177,6 +177,11 @@ legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; color: var(--te
 .preset-mm { font-size: var(--step--1); font-weight: 400; letter-spacing: .01em; }
 .movement form, .account-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3); }
 .movement .other-height { gap: var(--s2); }
+/* In the hero the height box and Move span exactly the width of Stand and Sit above them. */
+.hero .movement { width: fit-content; justify-items: stretch; }
+.hero .other-height { flex-wrap: nowrap; }
+.hero .other-height label { flex: 1; min-width: 0; }
+.hero .other-height input { width: 100%; }
 .command { display: block; padding: var(--s2) var(--s3); font-size: var(--step-0); font-weight: 400; }
 
 /* Warnings: the one floating layer. Amber = attention, held at the top while it lasts. */
@@ -301,7 +306,7 @@ label.day input:focus-visible { outline: none; }
 @media (min-width: 72rem) {
   /* Spread across the page like the header: desk at the left edge, timer centred, controls at the right edge. */
   .hero-grid.mine { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
-  .hero-grid.mine > .movement { grid-column: auto; justify-self: end; justify-items: end; }
+  .hero-grid.mine > .movement { grid-column: auto; justify-self: end; }
   .hero-grid.mine > .sitting { justify-items: center; text-align: center; }
   .floor-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 24rem); gap: var(--s5); }
   .inspector { position: sticky; top: var(--s3); max-height: calc(100vh - 2rem); overflow: auto; }

@@ -54,7 +54,7 @@ export default function MovementPanel({desk, manager, token, command, refresh, p
             {label} <span className="preset-mm">{mm} mm</span></button>)}
       </div>}
       <form className="other-height" onSubmit={e => {e.preventDefault(); submit('move', Number(target))}}>
-        <label>{hasPresets ? 'Other height (mm)' : 'Target height (mm)'} <input type="number" step="1" min={desk.min_mm} max={desk.max_mm}
+        <label>{hasPresets ? 'Change height (mm)' : 'Target height (mm)'} <input type="number" step="1" min={desk.min_mm} max={desk.max_mm}
           required value={target} onChange={e => setTarget(e.target.value)} /></label>
         <button className="secondary" disabled={locked} aria-busy={busy !== null && busy === Number(target)}>Move</button>
       </form>
