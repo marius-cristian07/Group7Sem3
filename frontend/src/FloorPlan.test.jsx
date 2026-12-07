@@ -86,36 +86,27 @@ it('cancels the old detail request and ignores its late response after selection
 })
 
 it('shows managers the desk ID and explains each recorded error in plain words', () => {
-  // Given a desk with one collision recorded two minutes into its own clock
+  // Given a desk with one recorded collision
   const errors = { data: [{generation:1, source_time_s:120, error_code:93, first_observed_at:data.last_seen_at}] }
   act(() => root.render(<DeskDetail desk={{...data, generation:1}} manager errors={errors} />))
 
-  // Then the manager sees the desk ID and what happened, without codes or internal counters
+  // Then the manager sees the desk ID and what happened and when, without codes or internal counters
   expect(host.querySelector('dl').textContent).toContain('Desk IDa')
-  const row = host.querySelector('li').textContent
-  expect(row).toContain('Collision')
-  expect(row).toContain('The desk hit something while moving and stopped.')
-  expect(row).toContain('desk clock 2 min 0 s')
-  for (const hidden of ['E93', 'generation', 'source 120']) expect(row).not.toContain(hidden)
+  const row = host.querySelector('li')
+  expect(row.textContent).toContain('Collision')
+  expect(row.textContent).toContain('The desk hit something while moving and stopped at ' + row.querySelector('time').textContent + '.')
+  expect(row.querySelector('time').dateTime).toBe(data.last_seen_at)
+  for (const hidden of ['E93', 'generation', 'source 120', 'First seen', 'desk clock']) expect(row.textContent).not.toContain(hidden)
+  expect(host.querySelector('.history h3').textContent).toBe('Error history')
   expect(host.textContent).not.toContain('Reading history')
-})
-
-it('marks errors from before the desk was last reset', () => {
-  // Given a desk on its second run whose error dates from the first
-  const errors = { data: [{generation:1, source_time_s:45, error_code:93, first_observed_at:data.last_seen_at}] }
-  act(() => root.render(<DeskDetail desk={{...data, generation:2}} manager errors={errors} />))
-
-  // Then the error says it is from before the reset
-  expect(host.querySelector('li').textContent).toContain('desk clock 45 s · before the desk was last reset')
 })
 
 it('names an error code it does not know instead of hiding it', () => {
   const errors = { data: [{generation:1, source_time_s:3900, error_code:7, first_observed_at:data.last_seen_at}] }
   act(() => root.render(<DeskDetail desk={{...data, generation:1}} manager errors={errors} />))
 
-  const row = host.querySelector('li').textContent
-  expect(row).toContain('The desk reported error code 7.')
-  expect(row).toContain('desk clock 1 h 5 min')
+  const row = host.querySelector('li')
+  expect(row.textContent).toContain('The desk reported error code 7 at ' + row.querySelector('time').textContent + '.')
 })
 
 it('tells managers when a desk is in a collision right now', () => {
