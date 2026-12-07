@@ -2,7 +2,6 @@
 import pytest
 
 from src.config import DEV_APP_SECRET, DEV_PICO_TOKEN, app_secret, database_url, pico_settings
-from src.demo import configured_accounts
 
 
 def test_database_password_with_url_characters_is_used_as_written(monkeypatch):
@@ -78,38 +77,3 @@ def test_committed_pico_token_is_refused_in_production(monkeypatch):
     # When the backend reads its settings, Then it refuses to start
     with pytest.raises(ValueError):
         pico_settings()
-
-
-DEMO = dict(DEMO_MANAGER_EMAIL="boss@example.test", DEMO_MANAGER_PASSWORD="demo-manager-password",
-            DEMO_EMPLOYEE_A_EMAIL="ann@example.test", DEMO_EMPLOYEE_A_PASSWORD="demo-alex-password",
-            DEMO_EMPLOYEE_B_EMAIL="ben@example.test", DEMO_EMPLOYEE_B_PASSWORD="demo-sam-password")
-
-
-def test_half_configured_demo_accounts_stop_startup(monkeypatch):
-    # Given two demo accounts configured and the third missing its password
-    for name, value in (DEMO | {"DEMO_EMPLOYEE_B_PASSWORD": ""}).items():
-        monkeypatch.setenv(name, value)
-
-    # When the backend starts, Then the seeding step stops it
-    with pytest.raises(SystemExit):
-        configured_accounts()
-
-
-def test_committed_demo_passwords_are_refused_in_production(monkeypatch):
-    # Given ENV=production and the demo passwords committed for local demos
-    monkeypatch.setenv("ENV", "production")
-    for name, value in DEMO.items():
-        monkeypatch.setenv(name, value)
-
-    # When the backend starts, Then the seeding step stops it
-    with pytest.raises(SystemExit):
-        configured_accounts()
-
-
-def test_empty_demo_settings_create_no_accounts(monkeypatch):
-    # Given all six demo settings empty
-    for name in DEMO:
-        monkeypatch.setenv(name, "")
-
-    # When the backend starts, Then the seeding step has no account to create
-    assert configured_accounts() == []

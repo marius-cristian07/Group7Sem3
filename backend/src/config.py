@@ -18,7 +18,6 @@ def database_url() -> URL:
 # Committed development defaults (compose.yaml uses the same values). Never valid with ENV=production.
 DEV_APP_SECRET = "dev-only-app-secret-not-for-production-0000"
 DEV_PICO_TOKEN = "dev-only-pico-token-not-for-production-000"
-DEV_DEMO_PASSWORDS = {"demo-manager-password", "demo-alex-password", "demo-sam-password"}
 
 
 def production() -> bool:

@@ -76,7 +76,7 @@ class User(Base):
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True)
-    password_hash: Mapped[str]
+    password: Mapped[str]  # plain text on purpose: a local demo
     role: Mapped[str]
     sit_mm: Mapped[int] = mapped_column(server_default="720")
     stand_mm: Mapped[int] = mapped_column(server_default="1150")

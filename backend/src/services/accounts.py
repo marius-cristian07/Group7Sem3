@@ -1,19 +1,15 @@
-import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import hashlib
 import hmac
 from uuid import UUID, uuid4
 
-from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 from src.repositories.accounts import ClaimConflict
 from src.services.monitoring import UnknownDesk, desk_view
 
 
-PASSWORDS = PasswordHasher()
 SESSION_SECONDS = 8 * 60 * 60
 
 
@@ -49,7 +45,6 @@ class Accounts:
         self.clock = clock
         self.signer = URLSafeTimedSerializer(secret, salt="smartoffice-session", signer_kwargs={"digest_method": hashlib.sha256})
         self.csrf_key = hmac.digest(secret.encode(), b"smartoffice-csrf", "sha256")
-        self.dummy_hash = PASSWORDS.hash(uuid4().hex)
 
     def _actor(self, uid, sid, role):
         return Actor(uid, sid, role, hmac.digest(self.csrf_key, sid.bytes, "sha256").hex())
@@ -57,12 +52,8 @@ class Accounts:
     async def login(self, email, password):
         async with self.repository.transaction() as db:
             user = await db.credentials(email.strip().lower())
-        try:
-            await asyncio.to_thread(PASSWORDS.verify, user["password_hash"] if user else self.dummy_hash, password)
-        except VerificationError:
-            raise AccountError(401, "invalid_login", "Email or password is incorrect") from None
-        if not user:
-            raise unauthenticated()
+        if not user or not hmac.compare_digest(user["password"].encode(), password.encode()):
+            raise AccountError(401, "invalid_login", "Email or password is incorrect")
         uid, sid, now = user["user_id"], uuid4(), self.clock()
         async with self.repository.transaction() as db:
             await db.start_session(sid, uid, now, now + timedelta(seconds=SESSION_SECONDS))

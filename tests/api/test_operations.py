@@ -1,4 +1,5 @@
-"""Operations: health checks and repeatable demo accounts."""
+"""Operations: health checks and the fixed demo accounts."""
+from alembic import command
 import pytest
 from sqlalchemy import text
 
@@ -42,25 +43,16 @@ async def test_api_responses_are_not_cached(office):
     assert response.headers["cache-control"] == "private, no-store"
 
 
-async def test_seeded_demo_manager_can_sign_in(office, seed_demo_accounts):
-    await seed_demo_accounts("demo password")
+def test_the_first_migration_creates_the_demo_accounts_with_the_readme_passwords(database, migrations):
+    # Given an empty database, When the migrations build it
+    command.downgrade(migrations, "base")
+    command.upgrade(migrations, "head")
 
-    response = await office.browser("demo-manager").sign_in("demo password")
-
-    assert response.json()["role"] == "manager"
-
-
-async def test_seeding_demo_accounts_twice_is_harmless(office, seed_demo_accounts):
-    await seed_demo_accounts("demo password")
-
-    await seed_demo_accounts("demo password")
-
-    assert (await office.browser("demo-alex").sign_in("demo password")).status_code == 200
-
-
-async def test_seeding_again_keeps_an_existing_password(office, seed_demo_accounts):
-    await seed_demo_accounts("first password")
-
-    await seed_demo_accounts("second password")
-
-    assert (await office.browser("demo-sam").sign_in("first password")).status_code == 200
+    # Then the three demo accounts exist with the passwords and roles the README lists
+    with database.connect() as sql:
+        rows = sql.execute(text("SELECT email, password, role FROM users ORDER BY email")).all()
+    assert [tuple(row) for row in rows] == [
+        ("alex@smartoffice.test", "demo-alex-password", "employee"),
+        ("manager@smartoffice.test", "demo-manager-password", "manager"),
+        ("sam@smartoffice.test", "demo-sam-password", "employee"),
+    ]

@@ -2,7 +2,12 @@
 
 This single baseline replaces migrations 001-007. A database built by those
 cannot be upgraded; Compose now uses a new volume, so it starts empty.
+
+It also writes the three demo accounts with the passwords in the README. Passwords are stored as plain
+text on purpose: this is a local demo.
 """
+from uuid import uuid4
+
 from alembic import op
 import sqlalchemy as sa
 
@@ -11,6 +16,12 @@ revision = "001"
 down_revision = None
 branch_labels = None
 depends_on = None
+
+DEMO_ACCOUNTS = [
+    ("manager@smartoffice.test", "demo-manager-password", "manager"),
+    ("alex@smartoffice.test", "demo-alex-password", "employee"),
+    ("sam@smartoffice.test", "demo-sam-password", "employee"),
+]
 
 
 def upgrade():
@@ -43,10 +54,10 @@ def upgrade():
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('x', 'y', name='uq_desks_grid')
     )
-    op.create_table('users',
+    users = op.create_table('users',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('email', sa.String(), nullable=False),
-    sa.Column('password_hash', sa.String(), nullable=False),
+    sa.Column('password', sa.String(), nullable=False),
     sa.Column('role', sa.String(), nullable=False),
     sa.Column('sit_mm', sa.Integer(), server_default='720', nullable=False),
     sa.Column('stand_mm', sa.Integer(), server_default='1150', nullable=False),
@@ -57,6 +68,8 @@ def upgrade():
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('email')
     )
+    op.bulk_insert(users, [dict(id=uuid4(), email=email, password=password, role=role)
+                           for email, password, role in DEMO_ACCOUNTS])
     op.create_table('desk_claims',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('user_id', sa.Uuid(), nullable=False),

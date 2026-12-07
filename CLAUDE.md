@@ -17,11 +17,13 @@ The refactor on branch `refactor` is complete. The behaviour that must survive i
 
 ## Never
 
-- Never print, commit or copy `.env`: it is the one file with secrets (database password, `APP_SECRET`, `PICO_TOKEN`, demo passwords). `.env.example` is the committed template of development defaults. Never commit `.local/` or `.vs/`.
+- Passwords are stored as plain text on purpose (local demo only, the user's choice). The three demo accounts are fixed in `backend/migrations/versions/001_initial.py`.
+
+- Never print, commit or copy `.env`: it is the one file with secrets (database password, `APP_SECRET`, `PICO_TOKEN`). `.env.example` is the committed template of development defaults. Never commit `.local/` or `.vs/`.
 - Never run `docker compose down --volumes` on the default project. Test runs use `-p smartoffice-test`; any other check uses its own `-p` project.
 - Never edit `simulator/vendor/`.
 - Never change the firmware's behaviour or the USB serial frame format.
-- Never weaken: Argon2id, signed sessions, CSRF/Origin checks, manager-only endpoints, warning-before-move, the 10 s cancellable countdown, one active command per desk, request-ID idempotency, error flags blocking movement, the `uncertain` state, the refusal of committed secrets with `ENV=production`.
+- Never weaken: signed sessions, CSRF/Origin checks, manager-only endpoints, warning-before-move, the 10 s cancellable countdown, one active command per desk, request-ID idempotency, error flags blocking movement, the `uncertain` state, the refusal of committed secrets with `ENV=production`.
 
 ## Reporting
 

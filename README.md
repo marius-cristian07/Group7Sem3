@@ -33,10 +33,12 @@ then Enter. Detach with Ctrl-P, Ctrl-Q.
 Stop with Ctrl-C, or `docker compose --profile mock down`. That keeps the database; add `--volumes` only if
 you want to delete it.
 
-**Settings.** Every setting has a development default in `compose.yaml`. To change one (ports, demo
-accounts, the Pico), copy `.env.example` to `.env` and edit it. The committed secrets are for local demos
-only: with `ENV=production` the backend refuses to start until `APP_SECRET`, `PICO_TOKEN` and the demo
-passwords are replaced.
+**Settings.** Every setting has a development default in `compose.yaml`. To change one (ports, the Pico),
+copy `.env.example` to `.env` and edit it. The committed secrets are for local demos only: with
+`ENV=production` the backend refuses to start until `APP_SECRET` and `PICO_TOKEN` are replaced.
+
+**Accounts.** The database migration creates the three demo accounts above. Passwords are stored as plain
+text in the `users.password` column on purpose: this is a local demo, not for production.
 
 ## Running the tests
 
@@ -109,6 +111,11 @@ laptop. `python embedded/bench.py` builds the hardware bring-up bench and loads 
 - **`.env` is optional.** An existing `.env` keeps working; anything it leaves out takes the default. For the board
   add `PICO_MODE=physical`: the default `PICO_DEVICE_ID=picobricks` matches boards flashed before, so no reflash is
   needed. The old settings files (`.local/physical.json`, `mock.json`, `api_keys.json`) are no longer read.
+- **Plain-text passwords, fixed demo accounts.** The first migration now creates the demo accounts with the
+  passwords above and stores passwords as plain text (`users.password`). The `DEMO_*` settings and the startup
+  seeding step are gone; delete any `DEMO_*` lines from your `.env`. A database created before this change still
+  has the old `password_hash` column: recreate it with `docker compose --profile mock down --volumes` (this deletes
+  its data) and start again.
 - **`DELETE /api/schedules/{id}` now deletes the schedule.** It used to only disable it; disable one with
   `PUT /api/schedules/{id}` and `"active": false`. Runs of a deleted schedule stay in Recent moves.
 - **Removed from the API:** `GET /api/desks/{id}/history` (reading history is no longer stored), diagnostic events,

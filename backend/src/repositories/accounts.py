@@ -43,7 +43,7 @@ class AccountQueries:
         await self.session.execute(pg_insert(User).values(**values).on_conflict_do_nothing(index_elements=["email"]))
 
     async def credentials(self, email):
-        return await self._one(select(User.id.label("user_id"), User.role, User.password_hash)
+        return await self._one(select(User.id.label("user_id"), User.role, User.password)
                                .where(User.email == email))
 
     async def start_session(self, sid, uid, now, expires):

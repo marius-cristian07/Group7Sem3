@@ -18,13 +18,18 @@ pytestmark = pytest.mark.stack
 STACK = os.environ.get("STACK_URL", "http://backend:8000")
 
 
+# The fixed demo accounts the first migration creates (README).
+DEMO = {"MANAGER": ("manager@smartoffice.test", "demo-manager-password"),
+        "EMPLOYEE_A": ("alex@smartoffice.test", "demo-alex-password")}
+
+
 class Person:
     """One signed-in dashboard, talking to the stack the way the React app does."""
 
     def __init__(self, account):
         self.http = httpx.Client(base_url=STACK, headers={"Origin": STACK}, timeout=5)
-        response = self.http.post("/api/auth/login", json={"email": os.environ[f"DEMO_{account}_EMAIL"],
-                                                           "password": os.environ[f"DEMO_{account}_PASSWORD"]})
+        email, password = DEMO[account]
+        response = self.http.post("/api/auth/login", json={"email": email, "password": password})
         assert response.status_code == 200, response.text
         self.role = response.json()["role"]
         self.http.headers["X-CSRF-Token"] = response.json()["csrf_token"]

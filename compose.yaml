@@ -48,17 +48,10 @@ services:
       DB_HOST: database
       SIMULATOR_BASE_URL: ${SIMULATOR_BASE_URL:-http://simulator:8000/api/v2/}
       SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:-dev-only-simulator-key}
-      # Demo accounts, created at startup. Set all six to empty in .env to create none.
-      DEMO_MANAGER_EMAIL: ${DEMO_MANAGER_EMAIL-manager@smartoffice.test}
-      DEMO_MANAGER_PASSWORD: ${DEMO_MANAGER_PASSWORD-demo-manager-password}
-      DEMO_EMPLOYEE_A_EMAIL: ${DEMO_EMPLOYEE_A_EMAIL-alex@smartoffice.test}
-      DEMO_EMPLOYEE_A_PASSWORD: ${DEMO_EMPLOYEE_A_PASSWORD-demo-alex-password}
-      DEMO_EMPLOYEE_B_EMAIL: ${DEMO_EMPLOYEE_B_EMAIL-sam@smartoffice.test}
-      DEMO_EMPLOYEE_B_PASSWORD: ${DEMO_EMPLOYEE_B_PASSWORD-demo-sam-password}
       PICO_MODE: ${PICO_MODE:-mock}
       PICO_DEVICE_ID: ${PICO_DEVICE_ID:-picobricks}
       PICO_TOKEN: ${PICO_TOKEN:-dev-only-pico-token-not-for-production-000}
-      # ENV=production refuses the committed APP_SECRET, PICO_TOKEN and demo passwords.
+      # ENV=production refuses the committed APP_SECRET and PICO_TOKEN.
       ENV: ${ENV:-development}
       APP_SECRET: ${APP_SECRET:-dev-only-app-secret-not-for-production-0000}
     ports:
@@ -131,10 +124,6 @@ services:
       PICO_MODE: mock
       # Only for the opt-in smoke test (tests/stack), which signs in to a running stack as the demo people.
       STACK_URL: http://backend:8000
-      DEMO_MANAGER_EMAIL: ${DEMO_MANAGER_EMAIL-manager@smartoffice.test}
-      DEMO_MANAGER_PASSWORD: ${DEMO_MANAGER_PASSWORD-demo-manager-password}
-      DEMO_EMPLOYEE_A_EMAIL: ${DEMO_EMPLOYEE_A_EMAIL-alex@smartoffice.test}
-      DEMO_EMPLOYEE_A_PASSWORD: ${DEMO_EMPLOYEE_A_PASSWORD-demo-alex-password}
     volumes:
       - ./tests:/tests:ro
       # The USB bridge's unit tests import tools/usb_bridge.py and compare its defaults with compose.yaml.

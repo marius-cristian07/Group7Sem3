@@ -34,7 +34,6 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
-from argon2 import PasswordHasher
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
@@ -42,7 +41,6 @@ import src.config
 from src.config import database_url
 from src.integrations.wifi2ble_client import IntegrationError, Snapshot
 from src.main import create_app
-import src.services.accounts
 
 ORIGIN = "http://testserver"
 SESSION_COOKIE = "smartoffice_session"
@@ -53,8 +51,6 @@ PICO_ID = "officepico"
 PICO_TOKEN = "pico-token-for-tests-only-0123456789"
 # PLUMBING: the shared Pico's identity comes from the environment, as it does from .env in Compose.
 os.environ.update(PICO_DEVICE_ID=PICO_ID, PICO_TOKEN=PICO_TOKEN)
-# Argon2id at its lowest cost, so hundreds of sign-ins take milliseconds. Production keeps its own cost.
-FAST_ARGON2ID = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 # Wednesday 2 December 2026, 10:00 in Copenhagen.
 START = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
 
@@ -461,25 +457,17 @@ def database():
     engine.dispose()
 
 
-@pytest.fixture(scope="session")
-def password_hash():
-    # PLUMBING: the app hashes a dummy password at start-up; use the cheap hasher for that too.
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(src.services.accounts, "PASSWORDS", FAST_ARGON2ID)
-        yield FAST_ARGON2ID.hash(PASSWORD)
-
-
 @pytest.fixture
-def clean_database(database, password_hash):
+def clean_database(database):
     # PLUMBING: empty every table, then add the three demo people.
     with database.begin() as sql:
         tables = sql.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
                                   "AND tablename <> 'alembic_version'")).scalars().all()
         sql.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
         for name, role in PEOPLE.items():
-            sql.execute(text("INSERT INTO users (id, email, password_hash, role) "
-                             "VALUES (:id, :email, :hash, :role)"),
-                        dict(id=uuid4(), email=f"{name}@smartoffice.test", hash=password_hash, role=role))
+            sql.execute(text("INSERT INTO users (id, email, password, role) "
+                             "VALUES (:id, :email, :password, :role)"),
+                        dict(id=uuid4(), email=f"{name}@smartoffice.test", password=PASSWORD, role=role))
     return database
 
 
@@ -527,19 +515,6 @@ async def alex(office):
 @pytest.fixture
 async def sam(office):
     return await office.sign_in("sam")
-
-
-@pytest.fixture
-def seed_demo_accounts(office, monkeypatch):
-    """Runs the demo account seeding with the given password for demo-manager, demo-alex and demo-sam."""
-    async def seed(password):
-        for setting, name in (("MANAGER", "demo-manager"), ("EMPLOYEE_A", "demo-alex"), ("EMPLOYEE_B", "demo-sam")):
-            monkeypatch.setenv(f"DEMO_{setting}_EMAIL", f"{name}@smartoffice.test")
-            monkeypatch.setenv(f"DEMO_{setting}_PASSWORD", password)
-        # PLUMBING: the seeding step the backend runs at startup (python -m src.demo).
-        from src.demo import seed as seed_at_startup
-        await seed_at_startup(office.app.state.database.sessions)
-    return seed
 
 
 @pytest.fixture
