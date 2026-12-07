@@ -299,8 +299,10 @@ label.day input:focus-visible { outline: none; }
   .alert-inner { grid-template-columns: minmax(0, 1fr) auto auto; }
 }
 @media (min-width: 72rem) {
-  .hero-grid.mine { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(22rem, 1.3fr); }
-  .hero-grid.mine > .movement { grid-column: auto; }
+  /* Spread across the page like the header: desk at the left edge, timer centred, controls at the right edge. */
+  .hero-grid.mine { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .hero-grid.mine > .movement { grid-column: auto; justify-self: end; justify-items: end; }
+  .hero-grid.mine > .sitting { justify-items: center; text-align: center; }
   .floor-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, 24rem); gap: var(--s5); }
   .inspector { position: sticky; top: var(--s3); max-height: calc(100vh - 2rem); overflow: auto; }
   .schedule-form { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }

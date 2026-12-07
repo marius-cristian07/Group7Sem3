@@ -182,7 +182,7 @@ it.each([
   ['pending', 'Waiting for the desk device'],
   ['delivered', 'Tap to acknowledge'],
   ['snooze', 'snoozed for ten minutes'],
-  ['acknowledge', 'acknowledged for this sitting episode'],
+  ['acknowledge', 'Reminder acknowledged.'],
 ])('shows personal sitting time and %s feedback', async (reminder, feedback) => {
   const desks = [{...data, status:'seated', claimed_by_me:true, sitting:{seconds:125, reminder}}]
   vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:desks, monitoring:'online'})

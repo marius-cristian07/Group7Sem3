@@ -98,7 +98,7 @@ export function DeskDetail({ desk, errors, manager, children }) {
 const reminders = {
   pending: 'Reminder due. Waiting for the desk device.',
   delivered: 'Time to stand. Tap to acknowledge on the Pico, or hold for a second to snooze.',
-  acknowledge: 'Reminder acknowledged for this sitting episode.',
+  acknowledge: 'Reminder acknowledged.',
   snooze: 'Reminder snoozed for ten minutes.',
 }
 
