@@ -20,7 +20,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// Given a manager looking at their one saved, active schedule
+// given a manager looking at their one saved active schedule
 async function showSchedule() {
   const calls = vi.spyOn(api, 'api').mockImplementation(async path =>
     path === 'schedules' ? {items: [SCHEDULE]} : path === 'schedules/preview' ? SCHEDULE.preview : null)
@@ -39,11 +39,11 @@ const sent = (calls, method) => calls.mock.calls.filter(([, options]) => options
 it('deletes the selected schedule only after the manager confirms', async () => {
   const calls = await showSchedule()
 
-  // When the manager presses Delete schedule once, Then nothing is deleted yet and it asks to confirm
+  // when the manager presses delete schedule once then it only asks to confirm
   await act(async () => button('Delete schedule').click())
   expect(sent(calls, 'DELETE')).toEqual([])
 
-  // When they press Confirm delete, Then that schedule is deleted
+  // when they press confirm delete then that schedule is deleted
   await act(async () => button('Confirm delete').click())
   expect(sent(calls, 'DELETE')).toEqual([['schedules/s1', {method: 'DELETE', token: 'csrf', body: undefined}]])
 })
@@ -51,10 +51,10 @@ it('deletes the selected schedule only after the manager confirms', async () => 
 it('disables a schedule by saving it as not active', async () => {
   const calls = await showSchedule()
 
-  // When the manager presses Disable schedule
+  // when the manager presses disable schedule
   await act(async () => button('Disable schedule').click())
 
-  // Then the schedule is saved with active set to false
+  // then the schedule is saved with active set to false
   const [[path, options]] = sent(calls, 'PUT')
   expect(path).toBe('schedules/s1')
   expect(options.body).toEqual(expect.objectContaining({active: false, start_local: '18:00'}))

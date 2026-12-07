@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, requestId } from './api'
 
+// a new schedule starts as weekdays from six in the evening to six in the morning
 const initial = {scope:{all:true}, timezone:'Europe/Copenhagen', weekdays:[1,2,3,4,5],
   start_local:'18:00', end_local:'06:00', raise_mm:1150, return_mm:720, active:true}
 const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
+// shows a time in copenhagen time
 export const stamp = value => value ? new Date(value).toLocaleString('en-GB',{timeZone:'Europe/Copenhagen',
   weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : '—'
 
+// managers create edit enable disable and delete cleaning schedules
 export default function CleaningPanel({token, setSelected}) {
   const [form,setForm] = useState(initial)
   const [editing,setEditing] = useState('')
@@ -25,16 +28,19 @@ export default function CleaningPanel({token, setSelected}) {
   },[revision])
   useEffect(()=>{
     const controller = new AbortController()
+    // asks for the next window shortly after the form stops changing
     const timer=setTimeout(()=>api('schedules/preview',{method:'POST',token,body:form,signal:controller.signal})
       .then(setPreview).catch(()=>{if (!controller.signal.aborted) setPreview(null)}),200)
     return ()=>{clearTimeout(timer); controller.abort()}
   },[form,token])
-  // Delete asks once: the first press arms it for five seconds, the second deletes.
   useEffect(()=>{
+    // delete asks once
+    // the first press arms it for five seconds and the second deletes
     if (!confirming) return
     const timer=setTimeout(()=>setConfirming(''),5000)
     return ()=>clearTimeout(timer)
   },[confirming])
+  // sends a change and reuses the same request id if the same change is retried
   async function send(path,body,method='POST',idempotent=false) {
     setBusy(path+method); setError('')
     const fingerprint=JSON.stringify([path,body])

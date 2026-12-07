@@ -1,3 +1,5 @@
+// calls the backend with the session cookie and the csrf token for changes
+// a lost session tells the app to show the sign in page again
 export async function api(path, { method = 'GET', body, token, signal } = {}) {
   const headers = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -21,8 +23,9 @@ export async function fetchErrors(id, signal) {
   return result.items
 }
 
+// makes a random request id so a retried click is not run twice
+// works on plain http too where random uuid is not available
 export function requestId() {
-  // getRandomValues also works on the private HTTP test LAN.
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6] & 15) | 64
   bytes[8] = (bytes[8] & 63) | 128

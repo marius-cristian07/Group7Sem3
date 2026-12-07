@@ -21,19 +21,19 @@ afterEach(() => {
 })
 
 it('orders desks by their floor position, labels retained telemetry and selects by identity', () => {
-  // Given two desks listed out of floor order
+  // given two desks listed out of floor order
   const select = vi.fn()
   const later = {...data, desk_id:'b', name:'Desk B', x:0, y:2}
   act(() => root.render(<FloorPlan desks={[later, data]} selected="a" onSelect={select} />))
 
-  // Then they appear row by row, each with its retained reading and no timestamp
+  // then they appear row by row each with its retained reading and no timestamp
   const tiles = [...host.querySelectorAll('button')]
   expect(tiles.map(t => t.dataset.deskId)).toEqual(['a', 'b'])
   expect(tiles[0].textContent).toContain('stale')
   expect(tiles[0].textContent).toContain('744 mm')
   expect(tiles[0].querySelector('time')).toBeNull()
 
-  // When a tile is clicked, Then that desk is selected by its ID
+  // when a tile is clicked then that desk is selected by its id
   act(() => tiles[0].click())
   expect(select).toHaveBeenCalledWith('a')
 })
@@ -86,11 +86,11 @@ it('cancels the old detail request and ignores its late response after selection
 })
 
 it('shows managers the desk ID and explains each recorded error in plain words', () => {
-  // Given a desk with one recorded collision
+  // given a desk with one recorded collision
   const errors = { data: [{generation:1, source_time_s:120, error_code:93, first_observed_at:data.last_seen_at}] }
   act(() => root.render(<DeskDetail desk={{...data, generation:1}} manager errors={errors} />))
 
-  // Then the manager sees the desk ID and what happened and when, without codes or internal counters
+  // then the manager sees the desk id and what happened and when without codes
   expect(host.querySelector('dl').textContent).toContain('Desk IDa')
   const row = host.querySelector('li')
   expect(row.textContent).toContain('Collision')
@@ -110,11 +110,11 @@ it('names an error code it does not know instead of hiding it', () => {
 })
 
 it('tells managers when a desk is in a collision right now', () => {
-  // Given a desk whose collision flag is up
+  // given a desk whose collision flag is up
   const desk = {...data, generation:1, active_fault:true, anti_collision:true, source_status:'Collision'}
   act(() => root.render(<DeskDetail desk={desk} manager errors={{data: []}} />))
 
-  // Then the panel says so and that the desk will not move
+  // then the panel says so and that the desk will not move
   expect(host.querySelector('.history').textContent).toContain("Collision right now. This desk won't move until it clears.")
 })
 
@@ -122,16 +122,16 @@ it.each([
   {holds: true, name: 'with a desk sees the same desk hero as an employee'},
   {holds: false, name: 'without a desk sees how many desks are free, as an employee does'},
 ])('a manager $name', async ({holds}) => {
-  // Given a manager who does or does not hold the only desk
+  // given a manager who does or does not hold the only desk
   vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:[{...data, status:'seated', claimed:holds, claimed_by_me:holds,
     available_to_claim:!holds}], monitoring:'online'})
   vi.spyOn(api, 'fetchErrors').mockResolvedValue([])
   vi.spyOn(api, 'api').mockResolvedValue({items:[], sit_mm:720, stand_mm:1150, sit_limit_min:45})
 
-  // When the dashboard opens
+  // when the dashboard opens
   await act(async () => root.render(<Dashboard session={{role:'manager'}} />))
 
-  // Then the hero shows their desk with the sitting timer and Stand and Sit, or the free-desk count
+  // then the hero shows their desk with timer and buttons or the free desk count
   const headline = host.querySelector('h1').textContent
   if (holds) {
     expect(headline).toBe('Desk A')
@@ -161,19 +161,19 @@ it('shows employees a friendly name even before discovery resolves the desk name
 })
 
 it('lets an employee claim a free desk from its tile on the floor plan', async () => {
-  // Given an employee viewing a floor with one free desk and one taken desk
+  // given an employee viewing a floor with one free desk and one taken desk
   const desks = [{...data, desk_id:'free', status:'seated', available_to_claim:true},
     {...data, desk_id:'taken', x:3, status:'seated', claimed:true, available_to_claim:false}]
   vi.spyOn(api, 'fetchDesks').mockResolvedValue({items:desks, monitoring:'online'})
   const calls = vi.spyOn(api, 'api').mockResolvedValue({sit_mm:720, stand_mm:1150, sit_limit_min:45})
   await act(async () => root.render(<Dashboard session={{role:'employee', csrf_token:'csrf'}} />))
 
-  // Then only the free desk offers Claim desk; the taken one says who holds it
+  // then only the free desk offers claim desk the taken one says who holds it
   const free = host.querySelector('[data-desk-id="free"]')
   expect(free.querySelector('button').textContent).toBe('Claim desk')
   expect(host.querySelector('[data-desk-id="taken"]').lastElementChild.textContent).toBe('Claimed by someone else')
 
-  // When the employee presses Claim desk, Then that desk is claimed
+  // when the employee presses claim desk then that desk is claimed
   await act(async () => free.querySelector('button').click())
   expect(calls).toHaveBeenCalledWith('desks/free/claim', {method:'POST', token:'csrf'})
 })

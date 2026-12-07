@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { api, requestId } from './api'
 
+// move states where the desk is still busy
 const active = ['warning','countdown','dispatch_reserved','moving','uncertain']
 const labels = {
   warning:'Waiting for warning delivery', countdown:'Cancellation window open',
@@ -14,6 +15,8 @@ const tones = {
   reviewed:'success', cancelled:'plain', blocked:'danger', failed:'danger', uncertain:'warning',
 }
 
+// stand sit and other height buttons for your desk
+// managers only see it to review an uncertain move
 export default function MovementPanel({desk, manager, token, command, refresh, presets}) {
   const [target, setTarget] = useState('')
   const [note, setNote] = useState('')
@@ -26,6 +29,7 @@ export default function MovementPanel({desk, manager, token, command, refresh, p
     setMessage('')
     try {
       if (action === 'move') {
+        // the same height keeps the same request id so a retry is safe
         if (retry.current?.height !== height) retry.current = {height, id:requestId()}
         await api('desks/' + encodeURIComponent(desk.desk_id) + '/move', {method:'POST', token,
           body:{target_mm:height, client_request_id:retry.current.id}})
@@ -40,8 +44,10 @@ export default function MovementPanel({desk, manager, token, command, refresh, p
   }
   if (manager && current?.state !== 'uncertain') return null
   const heading = manager ? 'Movement review' : 'Desk movement'
+  // no moves while busy without a pico or while another move is active
   const locked = busy !== null || !desk.warning_device || !desk.actionable || active.includes(current?.state)
   const hasPresets = Number.isFinite(presets?.sit_mm) && Number.isFinite(presets?.stand_mm)
+  // the button for the opposite posture is highlighted
   const suggest = desk.status === 'seated' ? 'stand' : desk.status === 'standing' ? 'sit' : null
   return <section className="movement" aria-label={heading}>
     {manager && <h3>{heading}</h3>}

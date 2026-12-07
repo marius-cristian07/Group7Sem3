@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, requestId } from './api'
 
+// shows movement warnings at the top of the page
+// tells the backend this tab is open and that it showed each warning
 export default function EventPanel({session, desks}) {
   const [id] = useState(requestId)
   const [error, setError] = useState('')
@@ -18,6 +20,8 @@ export default function EventPanel({session, desks}) {
       lastBeat = -Infinity
       if (!visible()) presence(false).catch(() => {})
     }
+    // a heartbeat about every two seconds and the warnings every second
+    // only while the tab is visible
     async function poll() {
       const start = performance.now()
       try {
@@ -32,7 +36,7 @@ export default function EventPanel({session, desks}) {
             setEvents(rows)
           }
         }
-      } catch { /* Keep the last snapshot until its server expiry. */ }
+      } catch { /* keep the last list until the server says it expired */ }
       if (!controller.signal.aborted) timer = setTimeout(poll, Math.max(0, 1000 - (performance.now()-start)))
     }
     poll()
@@ -47,6 +51,8 @@ export default function EventPanel({session, desks}) {
 
   useEffect(() => {
     if (!events.length) return
+    // waits until the warning is really drawn then tells the backend it was shown
+    // employees only confirm warnings for their own moves
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(async () => {
       for (const event of events) {
         if ((!manager && !event.command_id) || document.visibilityState !== 'visible' || event.deadline <= performance.now() ||
@@ -55,11 +61,12 @@ export default function EventPanel({session, desks}) {
           await api('events/' + event.event_id + '/delivered', {method:'POST', token,
             signal:AbortSignal.timeout(2000), body:{console_id:id, command_id:event.command_id, operation_id:event.operation_id}})
           receipts.current.add(event.event_id)
-        } catch { /* Retry after the next rendered snapshot. */ }
+        } catch { /* try again after the next list arrives */ }
       }
     }) })
     return () => cancelAnimationFrame(frame)
   }, [events, manager, token, id])
+  // cancels one desk move or a whole group move
   async function cancel(event) {
     try {
       await api((event.operation_id ? 'operations/' + event.operation_id : 'commands/' + event.command_id) + '/cancel', {method:'POST', token})

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from './api'
 
+// the logo and name in the top bar
 export function Brand() {
   return <span className="brand">
     <svg className="brand-mark" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true" focusable="false">
@@ -14,6 +15,7 @@ export function Brand() {
   </span>
 }
 
+// the sign in form which hands the new session to the app
 export function Login({ onLogin }) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -38,6 +40,7 @@ export function Login({ onLogin }) {
   </>
 }
 
+// the claim or release button for one desk
 export function Ownership({ desk, session, refresh }) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -59,6 +62,8 @@ export function Ownership({ desk, session, refresh }) {
   </button>{message && <span role="alert">{message}</span>}</div>
 }
 
+// the top bar with sign out
+// an expired session also counts as signed out
 export function DashboardHeader({ token, onLogout }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -82,6 +87,7 @@ export function DashboardHeader({ token, onLogout }) {
 
 const fields = {sit_mm:'Sitting height (mm)', stand_mm:'Standing height (mm)', sit_limit_min:'Remind me after (minutes)'}
 
+// the form for your sit and stand heights and sitting limit
 export default function AccountPanel({ session, refresh, prefs }) {
   const [draft, setDraft] = useState(null)
   const [message, setMessage] = useState(null)

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from './api'
 import { stamp } from './CleaningPanel'
 
-// What happened to each desk, said plainly. A known reason says more than the state, so it wins.
+// what happened to each desk in plain words
+// a known reason says more than the state so it wins
 const because = {
   already_at_target: 'Already at that height',
   warning_device_busy: "Didn't move because the Pico was busy",
@@ -18,6 +19,7 @@ const because = {
   reservation_without_result: 'Not sure it moved. Check the desk',
   manager_reconciled: 'Checked by a manager',
 }
+// the fallback text for each move state
 const outcome = {
   pending: 'Waiting to start', warning: 'Warning whoever is at the desk', countdown: 'About to move',
   dispatch_reserved: 'Moving now', moving: 'Moving now', completed: 'Reached the height',
@@ -33,6 +35,7 @@ export function describe(state, reason) {
   return outcome[state] ?? state.replaceAll('_', ' ')
 }
 const tones = {blocked: 'danger', failed: 'danger', uncertain: 'warning', skipped: 'warning'}
+// notes about the whole run
 const runNotes = {
   return_decision_required: 'The return is overdue. Approve it to lower the desks.',
   return_authorized: 'Return approved.',
@@ -42,6 +45,8 @@ const runNotes = {
 }
 const legName = {raise: 'Up', return: 'Back down'}
 
+// the recent moves panel that shows each desk of a group move or cleaning run
+// refreshes every one and a half seconds
 export default function OperationResults({desks, token, selected, setSelected}) {
   const [runs,setRuns] = useState(null)
   const [detail,setDetail] = useState(null)

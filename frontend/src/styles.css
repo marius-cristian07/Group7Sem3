@@ -1,7 +1,6 @@
-/* SmartOffice dashboard.
-   Colour jobs: navy = text and primary action; steel blue (accent) = the brand mark, your desk, what you
-   picked; amber = warning (needs attention); pale blue tint = floor-plan ground and information;
-   red = stop or broken; mid blue with a tick = success. Everything else is a step between those for structure. */
+/* dashboard styles
+   navy is text and main buttons and steel blue marks the brand and your desk
+   amber means attention and red means stop or broken */
 :root {
   --ink: #112448;
   --ink-raised: #103360;
@@ -30,19 +29,19 @@
   --font-head: "Lexend", "Segoe UI", system-ui, sans-serif;
   --font-body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
 
-  /* Major third (1.25) from 18 px. */
-  --step--1: 1rem;      /* labels, metadata, tags */
-  --step-0: 1.125rem;   /* body, controls, tile names */
-  --step-1: 1.406rem;   /* h3, lead lines, the countdown line */
-  --step-2: 1.758rem;   /* h2, tile heights */
-  --step-3: 2.197rem;   /* h1 */
-  --step-4: 2.747rem;   /* the one key figure on a screen */
+  /* text sizes grow by a quarter each step */
+  --step--1: 1rem;      /* labels and tags */
+  --step-0: 1.125rem;   /* body text and buttons */
+  --step-1: 1.406rem;   /* small headings and the countdown */
+  --step-2: 1.758rem;   /* section headings and tile heights */
+  --step-3: 2.197rem;   /* page heading */
+  --step-4: 2.747rem;   /* the one big number on screen */
 
-  /* Spacing: related things tight, major shifts wide. */
-  --s1: .25rem;  /* label to its field */
+  /* spacing keeps related things close and sections far apart */
+  --s1: .25rem;  /* label to field */
   --s2: .5rem;   /* items in a row */
-  --s3: 1rem;    /* between fields; heading to its content */
-  --s4: 1.5rem;  /* between groups inside a section */
+  --s3: 1rem;    /* between fields and under headings */
+  --s4: 1.5rem;  /* between groups in a section */
   --s5: 2.5rem;  /* between sections in a band */
   --s6: 4rem;    /* between bands */
   --gutter: clamp(1rem, 4vw, 3rem);
@@ -64,7 +63,7 @@ body, h1, h2, h3, p, dl, dd, ul, fieldset { margin: 0; }
 ul { padding: 0; list-style: none; }
 p, dd, li { overflow-wrap: break-word; }
 
-/* Type */
+/* text */
 h1, h2 { font-family: var(--font-head); font-weight: 600; text-wrap: balance; }
 h1 { font-size: var(--step-3); line-height: 1.2; letter-spacing: -.02em; }
 h2 { font-size: var(--step-2); line-height: 1.3; letter-spacing: -.015em; }
@@ -76,10 +75,10 @@ h3 { font-family: var(--font-head); font-size: var(--step-1); line-height: 1.4; 
 dd { font-variant-numeric: tabular-nums; }
 .id { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: var(--step--1); overflow-wrap: anywhere; }
 
-/* Layout: one left edge for the whole page, content widths change inside it. */
+/* every band lines up on the same left edge */
 .wrap { display: block; width: min(100% - 2 * var(--gutter), 92rem); margin-inline: auto; }
 
-/* Tags and tone text: colour only where it has a job. */
+/* tags and coloured text only where colour means something */
 .tag { display: inline-block; padding: .125em .5em; border-radius: 0; font-weight: 600; }
 .desk-state { text-transform: capitalize; }
 .tone-info { background: var(--tint); color: var(--ink); }
@@ -92,7 +91,8 @@ dd { font-variant-numeric: tabular-nums; }
 .tone-success-text { color: var(--success); }
 [role=alert]:not(.notice, .tone-success-text) { color: var(--danger); font-weight: 600; }
 
-/* Buttons. Base rules have no specificity so the variants below always win. */
+/* buttons
+   the base rules use where so the button variants below always win */
 :where(button) { font: inherit; cursor: pointer; }
 :where(button:not(.desk-tile)) {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
@@ -124,11 +124,11 @@ button[aria-busy=true]::after {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Focus: always the text colour of the ground it sits on. */
+/* the focus ring uses the text colour of the background it sits on */
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .on-ink :focus-visible, .topbar :focus-visible { outline-color: var(--on-ink); }
 
-/* Fields */
+/* form fields */
 label { display: grid; gap: var(--s1); min-width: 0; font-size: var(--step--1); font-weight: 600; letter-spacing: .01em; color: var(--text-muted); }
 .on-ink label { color: var(--on-ink-muted); }
 input:not([type=checkbox]), select {
@@ -145,7 +145,7 @@ input[type=checkbox] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color:
 label.check, label.day { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--step-0); font-weight: 400; letter-spacing: 0; color: var(--ink); cursor: pointer; }
 legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; color: var(--text-muted); }
 
-/* Top bar and the dark opening band (ground: navy) */
+/* the top bar and the dark navy band under it */
 .topbar { background: var(--ink); color: var(--on-ink); }
 .topbar-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); min-height: 3.75rem; }
 .topbar [role=alert], .on-ink [role=alert] { padding: var(--s1) var(--s2); background: var(--danger-tint); }
@@ -168,7 +168,7 @@ legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; color: var(--te
 .sitting .figure.quiet { font-size: var(--step-2); letter-spacing: -.01em; color: var(--on-ink-muted); }
 .sitting [role=status] { margin-top: var(--s2); max-width: 24rem; }
 
-/* Movement controls */
+/* movement controls */
 .movement { display: grid; gap: var(--s3); align-content: start; justify-items: start; }
 .movement > * { max-width: 100%; }
 .presets { display: flex; flex-wrap: wrap; gap: var(--s2); }
@@ -177,14 +177,14 @@ legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; color: var(--te
 .preset-mm { font-size: var(--step--1); font-weight: 400; letter-spacing: .01em; }
 .movement form, .account-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3); }
 .movement .other-height { gap: var(--s2); }
-/* In the hero the height box and Move span exactly the width of Stand and Sit above them. */
+/* the height box and move button span the width of stand and sit above them */
 .hero .movement { width: fit-content; justify-items: stretch; }
 .hero .other-height { flex-wrap: nowrap; }
 .hero .other-height label { flex: 1; min-width: 0; }
 .hero .other-height input { width: 100%; }
 .command { display: block; padding: var(--s2) var(--s3); font-size: var(--step-0); font-weight: 400; }
 
-/* Warnings: the one floating layer. Amber = attention, held at the top while it lasts. */
+/* movement warnings stay at the top of the screen in amber while they last */
 .alerts { position: sticky; top: 0; z-index: 30; box-shadow: var(--shadow-2); }
 .movement-warning { background: var(--amber); color: var(--ink); border-bottom: 2px solid var(--amber-edge); }
 .alert-inner { display: grid; gap: var(--s2) var(--s5); align-items: center; padding-block: var(--s3); }
@@ -195,7 +195,7 @@ legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; color: var(--te
 .alerts > p[role=alert] { padding-block: var(--s2); background: var(--danger-tint); }
 .band.notice { padding-block: var(--s3); background: var(--amber); border-bottom: 2px solid var(--amber-edge); }
 
-/* The floor: pale blue ground, white tiles raised on it, one white inspector sheet. */
+/* the floor plan with white desk tiles on pale blue and the desk panel beside it */
 .floor { background: var(--tint); padding-block: var(--s5) var(--s6); }
 .band-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); margin-bottom: var(--s4); }
 .group-bar { margin-bottom: var(--s4); }
@@ -252,7 +252,7 @@ input.desk-check { position: absolute; z-index: 1; top: var(--s3); right: var(--
 .history ul { max-height: 16rem; overflow: auto; }
 .ownership { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
 
-/* Operations (managers): full-width bands on paper, separated by space alone. */
+/* manager sections are full width bands split by space only */
 .cleaning-band { padding-block: var(--s6); }
 .runs-band { padding-block: var(--s5) var(--s6); }
 .runs, .cleaning { display: grid; gap: var(--s3); align-content: start; min-width: 0; }
@@ -283,14 +283,14 @@ label.day:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offs
 label.day input:focus-visible { outline: none; }
 .preview { font-variant-numeric: tabular-nums; }
 
-/* Settings: the quiet tail, narrow measure. */
+/* the settings form at the bottom kept narrow */
 .settings { padding-block: var(--s5) var(--s6); }
 .preferences { display: grid; gap: var(--s3); }
 .preferences h2 { font-size: var(--step-1); line-height: 1.4; letter-spacing: -.01em; }
 .preferences label { flex: 1 1 14rem; }
 .preferences input { width: 100%; }
 
-/* Sign in and start-up */
+/* sign in and loading screens */
 .login { display: grid; gap: var(--s4); width: min(100% - 2 * var(--gutter), 26rem); padding-block: 12vh var(--s6); }
 .login h1 { text-align: center; }
 .login .account-form { display: grid; gap: var(--s3); }
@@ -304,7 +304,7 @@ label.day input:focus-visible { outline: none; }
   .alert-inner { grid-template-columns: minmax(0, 1fr) auto auto; }
 }
 @media (min-width: 72rem) {
-  /* Spread across the page like the header: desk at the left edge, timer centred, controls at the right edge. */
+  /* spread across the page like the header with the desk left timer centre and controls right */
   .hero-grid.mine { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
   .hero-grid.mine > .movement { grid-column: auto; justify-self: end; }
   .hero-grid.mine > .sitting { justify-items: center; text-align: center; }

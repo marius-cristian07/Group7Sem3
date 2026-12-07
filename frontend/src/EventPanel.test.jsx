@@ -34,15 +34,15 @@ function backend(warning) {
 }
 
 it('shows an employee their movement warning and confirms they saw it', async () => {
-  // Given a warning for a move of the employee's desk, still waiting for the Pico
+  // given a warning for a move of the employees desk still waiting for the pico
   const calls = backend({ event_id: EVENT, desk_id: 'd1', kind: 'movement_warning', command_id: 'cmd-1',
     operation_id: null, target_mm: 1100, cancel_until: null, ttl_ms: 30000 })
 
-  // When the dashboard shows it
+  // when the dashboard shows it
   act(() => root.render(<EventPanel session={{ role: 'employee', csrf_token: 'csrf' }} desks={desks} />))
   await until(() => calls.some(([path]) => path === 'events/' + EVENT + '/delivered'))
 
-  // Then it names the desk and target, and tells the backend this console showed it
+  // then it names the desk and target and tells the backend this console showed it
   const warning = host.querySelector('.movement-warning')
   expect(warning.textContent).toContain('Movement warning')
   expect(warning.textContent).toContain('Desk One')
@@ -53,18 +53,18 @@ it('shows an employee their movement warning and confirms they saw it', async ()
 })
 
 it('counts down once both receipts are in and cancels the move', async () => {
-  // Given a warning whose countdown ends 8 seconds after the server time
+  // given a warning whose countdown ends eight seconds after the server time
   const calls = backend({ event_id: EVENT, desk_id: 'd1', kind: 'movement_warning', command_id: 'cmd-1',
     operation_id: null, target_mm: 1100, cancel_until: '2026-12-06T10:00:08Z', ttl_ms: 30000 })
   act(() => root.render(<EventPanel session={{ role: 'employee', csrf_token: 'csrf' }} desks={desks} />))
   await until(() => host.querySelector('.countdown') !== null)
 
-  // Then the countdown shows the seconds left (the panel clock ticks every 250 ms)
+  // then the countdown shows the seconds left as the panel clock ticks four times a second
   expect(host.querySelector('.countdown').textContent).toMatch(/Moves in [789] s/)
 
-  // When the person presses Cancel this movement
+  // when the person presses cancel this movement
   await act(async () => host.querySelector('button.cancel').click())
 
-  // Then that command is cancelled
+  // then that command is cancelled
   expect(calls).toContainEqual(['commands/cmd-1/cancel', 'POST', undefined])
 })

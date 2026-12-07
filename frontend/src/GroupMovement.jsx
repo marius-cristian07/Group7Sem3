@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { api, requestId } from './api'
 
+// moves the ticked desks to one height together
 export default function GroupMovement({ desks, groupIds, setGroupIds, token, onRun }) {
   const [height, setHeight] = useState(1150)
   const [busy, setBusy] = useState(false)
@@ -14,6 +15,7 @@ export default function GroupMovement({ desks, groupIds, setGroupIds, token, onR
     if (busy || !ids.length) return
     const body = {scope: {desk_ids: ids}, target_mm: height}
     const fingerprint = JSON.stringify(body)
+    // the same group and height keep the same request id so a retry is safe
     if (retry.current?.fingerprint !== fingerprint) {
       retry.current = {fingerprint, id: requestId()}
     }

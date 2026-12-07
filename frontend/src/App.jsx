@@ -8,7 +8,8 @@ import AccountPanel, { Brand, DashboardHeader, Login, Ownership } from './Accoun
 import { api, fetchDesks, fetchErrors } from './api'
 import FloorPlan, { deskName, StatusTag, Timestamp } from './FloorPlan'
 
-// Each request settles before the next refresh. Switching desks cancels its old detail requests.
+// loads something about once a second and keeps the last good answer
+// changing the id cancels the old requests so answers never mix
 function useRefresh(load, id, revision = 0) {
   const [result, setResult] = useState({ id, data: null, failed: false })
   useEffect(() => {
@@ -37,7 +38,8 @@ function useRefresh(load, id, revision = 0) {
   return result.id === id ? result : { data: null, failed: false }
 }
 
-// The signed-in person's sit and stand heights: the movement presets and the settings form share them.
+// the sit and stand heights of the signed in person
+// the stand and sit buttons and the settings form share them
 function usePreferences() {
   const [values, setValues] = useState(null)
   const [error, setError] = useState('')
@@ -54,9 +56,11 @@ function usePreferences() {
 const loadCommand = (id, signal) => api('commands/' + id, {signal})
 const loadFloor = (_, signal) => fetchDesks(signal)
 
-// What a desk error means, in plain words. The simulator reports collisions as code 93.
+// plain words for desk error codes
+// the simulator reports a collision as code ninety three
 const errorTexts = {93: ['Collision', 'The desk hit something while moving and stopped']}
 const errorText = code => errorTexts[code] ?? ['Desk error', 'The desk reported error code ' + code]
+// names the fault a desk has right now
 function faultName(desk) {
   if (desk.anti_collision || desk.source_status === 'Collision') return 'Collision'
   if (desk.position_lost) return 'Position lost'
@@ -64,6 +68,7 @@ function faultName(desk) {
   return 'Desk error'
 }
 
+// the manager panel for the selected desk with its error history
 export function DeskDetail({ desk, errors, manager, children }) {
   return (
     <article className="inspector" id="inspector" aria-label={'Details for ' + deskName(desk)}>
@@ -95,6 +100,7 @@ export function DeskDetail({ desk, errors, manager, children }) {
   )
 }
 
+// what the sitting timer says for each reminder state
 const reminders = {
   pending: 'Reminder due. Waiting for the desk device.',
   delivered: 'Time to stand. Tap to acknowledge on the Pico, or hold for a second to snooze.',
@@ -102,6 +108,7 @@ const reminders = {
   snooze: 'Reminder snoozed for ten minutes.',
 }
 
+// how long the person has been sitting and their reminder
 function SittingTimer({ desk }) {
   const s = desk.sitting
   return <section className="sitting" aria-label="Sitting timer">
@@ -119,6 +126,8 @@ function floorHeadline(floor, desks) {
   return null
 }
 
+// the top band shows your own desk with its controls
+// without a desk it shows how many desks are free
 function DeskHero({ desks, floor, mine, session, refresh, command, presets }) {
   if (!mine) {
     const free = desks.filter(d => d.available_to_claim).length
@@ -140,6 +149,8 @@ function DeskHero({ desks, floor, mine, session, refresh, command, presets }) {
   </div></section>
 }
 
+// the signed in page
+// managers also get group moves the desk panel cleaning and recent moves
 export function Dashboard({ session, onLogout }) {
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision(n => n + 1)
@@ -201,6 +212,7 @@ export function Dashboard({ session, onLogout }) {
   )
 }
 
+// restores the session on load and shows the sign in page without one
 export default function App() {
   const [session, setSession] = useState(undefined)
   const [failure, setFailure] = useState(false)
