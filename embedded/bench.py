@@ -1,9 +1,3 @@
-"""Hardware bring-up bench: python embedded/bench.py
-
-Builds picobricks_bench and loads it into the Pico's SRAM through a CMSIS-DAP probe with OpenOCD, so
-resetting the Pico restores its installed firmware. A developer tool, not part of the app.
-OpenOCD comes from OPENOCD_PATH, or else ~/.pico-sdk/openocd/0.12.0+dev, or else PATH.
-"""
 import argparse
 import os
 from pathlib import Path
@@ -12,9 +6,17 @@ import subprocess
 
 from build import LOCAL, SDK, build, tool, toolchain
 
+# the text shown by help
+HELP = """Hardware bring-up bench: python embedded/bench.py
 
+Builds picobricks_bench and loads it into the Pico's SRAM through a CMSIS-DAP probe with OpenOCD, so
+resetting the Pico restores its installed firmware. A developer tool, not part of the app.
+OpenOCD comes from OPENOCD_PATH, or else ~/.pico-sdk/openocd/0.12.0+dev, or else PATH.
+"""
+
+
+# reads the addresses of the symbols in the built program
 def symbols(image):
-    """Addresses of the symbols in an ELF image, from arm-none-eabi-nm."""
     nm = tool("arm-none-eabi-nm", toolchain() / "bin")
     listing = subprocess.run([nm, str(image)], capture_output=True, text=True, check=True).stdout
     return {name: "0x" + address for address, name in re.findall(r"^([0-9a-f]+) . (\S+)$", listing, re.MULTILINE)}
@@ -26,6 +28,8 @@ def address(table, name):
     return table[name]
 
 
+# loads the bench into pico memory with a debug probe and starts it
+# a reset brings back the installed firmware
 def load(image):
     folder = Path(os.environ.get("OPENOCD_PATH") or SDK / "openocd" / "0.12.0+dev")
     openocd = tool("openocd", folder)
@@ -38,7 +42,7 @@ def load(image):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build-dir", type=Path, default=LOCAL / "firmware")
     arguments = parser.parse_args()
     try:

@@ -8,11 +8,14 @@
 #include <string_view>
 
 using View = std::string_view;
+// the event shown now and the ids of the last press action and delivery
 static Event current;
 static char pressed_id[37]{}, action_id[37]{}, delivered_id[37]{};
 static const char *button_action = "";
 static uint64_t rejected_until = 0;
 
+// runs every loop to update the outputs and read the button
+// a press only counts for the event that was showing when it started
 static void tick() {
     const auto now = millis();
     if (now >= current.deadline) current = {};
@@ -29,6 +32,7 @@ static void tick() {
 
 static bool hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
 
+// checks the id looks like a uuid
 static bool valid_id(View id) {
     if (id.size() != 36) return false;
     for (size_t i = 0; i < id.size(); ++i) {
@@ -38,8 +42,8 @@ static bool valid_id(View id) {
     return true;
 }
 
-// The bridge sends canonical flat JSON arrays of strings. Check separators too:
-// malformed/truncated frames must never change physical outputs.
+// splits a frame into its strings
+// anything but a clean list of strings is refused so bad frames change nothing
 static int fields(const char *line, size_t length, View (&out)[5]) {
     jsmn_parser parser;
     jsmn_init(&parser);
@@ -58,9 +62,11 @@ static int fields(const char *line, size_t length, View (&out)[5]) {
     return pos == int(length) - 1 ? count - 1 : 0;
 }
 
+// handles one frame from the bridge
 static void frame(const char *line, size_t length) {
     View f[5];
     int count = fields(line, length, f);
+    // commit or reject tells the board the backend got its delivery or press
     if (count == 3 && (f[0] == "commit" || f[0] == "reject") && valid_id(f[1])) {
         if (f[1] == current.id && f[2] == "delivered") strcpy(delivered_id, current.id);
         if (f[1] == action_id && f[2] == button_action) {
@@ -70,12 +76,14 @@ static void frame(const char *line, size_t length) {
         }
         return;
     }
+    // ping and sync carry a nonce the reply must echo
     bool sync = count == 5 && f[0] == "sync";
     if (!sync && !(count == 2 && f[0] == "ping")) return;
     if (f[1].size() != 16) return;
     for (char c : f[1]) if (!hex(c)) return;
     if (sync) {
         Event next{};
+        // an event has an id a kind and how many milliseconds it lasts
         if (!f[2].empty()) {
             if (!valid_id(f[2]) || f[4].empty() || f[4].size() > 7) return;
             unsigned ttl = 0;
@@ -98,8 +106,10 @@ static void frame(const char *line, size_t length) {
         current = next;
         indicate(current.output, millis(), changed);
         tick();
-        if (changed && current.output == Output::yellow) sleep_us(350); // Pixel data and latch.
+        // gives the pixel time to take the colour
+        if (changed && current.output == Output::yellow) sleep_us(350);
     }
+    // replies with a waiting cancel first then a delivery then any other press
     const char *id = "", *action = "";
     if (!strcmp(button_action, "cancel")) {
         id = action_id;
@@ -115,6 +125,8 @@ static void frame(const char *line, size_t length) {
            int(f[1].size()), f[1].data(), DEVICE_ID, id, action);
 }
 
+// reads frames from usb serial one line at a time
+// without a usb connection the board shows nothing
 int main() {
     init_outputs();
     init_button();
@@ -138,6 +150,7 @@ int main() {
             if (!discard) frame(line, used);
             used = 0;
             discard = false;
+        // lines that are too long or have odd characters are dropped
         } else if (used == sizeof(line) || c < 32 || c > 126) {
             discard = true;
         } else if (!discard) {

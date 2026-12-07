@@ -17,7 +17,7 @@ services:
     build: ./simulator
     environment:
       SIMULATOR_API_KEY: ${SIMULATOR_API_KEY:-dev-only-simulator-key}
-      # Desk errors for testing, in percent; 0 is off. See README "Testing with desk errors".
+      # chance of desk errors in percent for testing where zero turns them off
       SIMULATOR_COLLISION_CHANCE: ${SIMULATOR_COLLISION_CHANCE:-0}
       SIMULATOR_POWEROFF_CHANCE: ${SIMULATOR_POWEROFF_CHANCE:-0}
     stop_signal: SIGINT
@@ -54,7 +54,7 @@ services:
       PICO_MODE: ${PICO_MODE:-mock}
       PICO_DEVICE_ID: ${PICO_DEVICE_ID:-picobricks}
       PICO_TOKEN: ${PICO_TOKEN:-dev-only-pico-token-not-for-production-000}
-      # ENV=production refuses the committed APP_SECRET and PICO_TOKEN.
+      # in production the backend refuses to start with these committed secrets
       ENV: ${ENV:-development}
       APP_SECRET: ${APP_SECRET:-dev-only-app-secret-not-for-production-0000}
     ports:
@@ -90,7 +90,7 @@ services:
       - ./tools/mock-pico/main.py:/mock.py:ro
     command: [python, -u, /mock.py]
 
-  # Tests: docker compose -p smartoffice-test --profile test run --rm --build tests
+  # everything below runs only with the test profile in its own project
   test-database:
     profiles: [test]
     image: postgres:17.9-bookworm@sha256:47f917f7409eacd22fc5dfb1dee634e1b55cf0c01d1a7eb701be2227a03e0641
@@ -100,7 +100,7 @@ services:
       POSTGRES_PASSWORD: smartoffice_test
     tmpfs:
       - /var/lib/postgresql/data
-    # Throwaway data in memory: no need to flush it to disk.
+    # test data lives in memory so it skips writing safely to disk
     command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U smartoffice_test -d smartoffice_test"]
@@ -125,14 +125,14 @@ services:
       SIMULATOR_API_KEY: not-used-by-tests
       APP_SECRET: test-only-secret
       PICO_MODE: mock
-      # Only for the opt-in smoke test (tests/stack), which signs in to a running stack as the demo people.
+      # only used by the optional smoke test against a running stack
       STACK_URL: http://backend:8000
     volumes:
       - ./tests:/tests:ro
-      # The USB bridge's unit tests import tools/usb_bridge.py and compare its defaults with compose.yaml.
+      # the bridge tests import the bridge and check its defaults match this file
       - ./tools:/tools:ro
       - ./compose.yaml:/compose.yaml:ro
-    # Each pytest worker builds its own database from the migrations.
+    # runs the tests in parallel and each worker builds its own database
     command: ["python", "-m", "pytest", "-p", "no:cacheprovider", "-n", "auto", "/tests/api", "/tests/unit"]
 
   frontend-tests:

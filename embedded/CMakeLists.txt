@@ -1,3 +1,4 @@
+# builds the firmware for the pico w with the pinned sdk version
 cmake_minimum_required(VERSION 3.13)
 set(PICO_BOARD pico_w)
 include($ENV{PICO_SDK_PATH}/external/pico_sdk_import.cmake)
@@ -7,6 +8,7 @@ pico_sdk_init()
 if(NOT PICO_SDK_VERSION_STRING VERSION_EQUAL "2.3.1")
   message(FATAL_ERROR "Use Raspberry Pi Pico SDK 2.3.1")
 endif()
+# the app firmware with the device id header from the local folder
 add_executable(smartoffice src/main.cpp src/buttons.cpp src/indicators.cpp)
 target_include_directories(smartoffice PRIVATE src vendor ${CMAKE_CURRENT_LIST_DIR}/../.local)
 target_link_libraries(smartoffice pico_stdlib hardware_pio hardware_pwm hardware_clocks)
@@ -15,6 +17,7 @@ pico_enable_stdio_usb(smartoffice 1)
 pico_enable_stdio_uart(smartoffice 0)
 pico_add_extra_outputs(smartoffice)
 
+# the bench test program built only on request and run from memory
 add_executable(picobricks_bench EXCLUDE_FROM_ALL src/bench.cpp src/buttons.cpp src/indicators.cpp)
 target_include_directories(picobricks_bench PRIVATE src)
 target_link_libraries(picobricks_bench pico_stdlib hardware_pwm hardware_pio hardware_clocks)

@@ -8,10 +8,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config --quiet
-      # The same test command as on a developer machine.
+      # the same test commands as on a developer machine
       - run: docker compose -p smartoffice-test --profile test run --rm --build tests
       - run: docker compose -p smartoffice-test --profile test run --rm --build frontend-tests
-      # A fresh checkout starts with no setup step.
+      # a fresh checkout starts with no setup step then the build and migration are checked
       - run: docker compose --profile mock up -d --build --wait --wait-timeout 180
       - run: docker compose exec -T backend alembic check
       - run: docker compose exec -T frontend npm run build

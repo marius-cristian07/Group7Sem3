@@ -1,5 +1,3 @@
-"""The simulated shared Pico. Settings come from the environment (compose.yaml, profile mock).
-Type short or long followed by Enter to simulate a press."""
 import http.client
 import json
 import os
@@ -10,9 +8,12 @@ import time
 from urllib.parse import urlsplit
 
 
+# the simulated shared pico used in mock mode
+# type short or long then enter in the attached container to press the button
 def run(config):
     origin = urlsplit(config["backend_url"])
     path = "/api/pico/" + config["device_id"]
+    # one call to the pico routes of the backend with the token
     def request(endpoint, body=None):
         conn = http.client.HTTPConnection(origin.hostname, origin.port or 80, timeout=1)
         try:
@@ -25,6 +26,7 @@ def run(config):
             conn.close()
 
     presses = queue.Queue()
+    # reads button presses typed on the console in the background
     def buttons():
         for line in sys.stdin:
             presses.put(line.strip())
@@ -36,16 +38,19 @@ def run(config):
     delay = 1
     while True:
         now = time.monotonic()
+        # the event ran out of time so go back to idle
         if current and now >= deadline:
             current = None
             print("idle", flush=True)
         while not presses.empty():
             press = presses.get()
+            # a short press cancels a warning or acknowledges a reminder and a long press snoozes
             if current and not pending and press in ("short","long"):
                 warning = current["kind"] in ("diagnostic_warning", "movement_warning")
                 if not warning or press == "short":
                     action = "cancel" if warning else ("snooze" if press == "long" else "acknowledge")
                     pending = dict(event_id=current["event_id"], action=action)
+        # about once a second send any press then fetch the event and confirm it was shown
         if now >= poll:
             try:
                 if pending:
@@ -72,6 +77,7 @@ def run(config):
                     if status != 200: raise OSError("heartbeat unavailable")
                     beat = now + 2
                 delay = 1
+            # on failure wait longer each time up to five seconds
             except (OSError,ValueError,http.client.HTTPException):
                 delay = min(5,delay*2)
             poll = now + delay

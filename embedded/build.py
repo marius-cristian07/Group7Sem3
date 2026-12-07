@@ -1,16 +1,18 @@
-"""Build the PicoBricks firmware: python embedded/build.py [--bench]
-
-The device ID built into the firmware is PICO_DEVICE_ID from .env (default picobricks, as in compose.yaml).
-The Pico SDK and toolchain come from PICO_SDK_PATH and PICO_TOOLCHAIN_PATH, or else from ~/.pico-sdk
-(where the VS Code Raspberry Pi Pico extension installs them). cmake and ninja are taken from ~/.pico-sdk
-if present, otherwise from PATH.
-"""
 import argparse
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+
+# the text shown by help
+HELP = """Build the PicoBricks firmware: python embedded/build.py [--bench]
+
+The device ID built into the firmware is PICO_DEVICE_ID from .env (default picobricks, as in compose.yaml).
+The Pico SDK and toolchain come from PICO_SDK_PATH and PICO_TOOLCHAIN_PATH, or else from ~/.pico-sdk
+(where the VS Code Raspberry Pi Pico extension installs them). cmake and ninja are taken from ~/.pico-sdk
+if present, otherwise from PATH.
+"""
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "embedded"
@@ -19,8 +21,8 @@ SDK = Path.home() / ".pico-sdk"
 DEFAULT_DEVICE_ID = "picobricks"
 
 
+# a setting from the environment then the env file then the default
 def env_value(name, default):
-    """A setting from the environment, else .env, else the default (as Docker Compose resolves it)."""
     if os.environ.get(name):
         return os.environ[name]
     env = ROOT / ".env"
@@ -32,8 +34,8 @@ def env_value(name, default):
     return default
 
 
+# finds a program in the given folders or on the path
 def tool(name, *folders):
-    """The program `name` from the first folder that has it, else from PATH."""
     for folder in folders:
         found = shutil.which(name, path=str(folder))
         if found:
@@ -48,6 +50,8 @@ def toolchain():
     return Path(os.environ.get("PICO_TOOLCHAIN_PATH") or SDK / "toolchain" / "15_2_Rel1")
 
 
+# writes the pico id into a small header the firmware is built with
+# only rewritten when it changes so builds stay quick
 def write_device_header():
     device_id = env_value("PICO_DEVICE_ID", DEFAULT_DEVICE_ID)
     if not re.fullmatch(r"[A-Za-z0-9]{1,64}", device_id):
@@ -59,8 +63,8 @@ def write_device_header():
         header.write_text(text, encoding="utf-8")
 
 
+# configures and builds the firmware or the bench with cmake and ninja
 def build(bench=False, build_dir=LOCAL / "firmware"):
-    """Configure and build one target. Returns the build folder."""
     if not bench:
         write_device_header()
     environment = dict(os.environ, PICO_SDK_PATH=os.environ.get("PICO_SDK_PATH") or str(SDK / "sdk" / "2.3.1"),
@@ -80,7 +84,7 @@ def build(bench=False, build_dir=LOCAL / "firmware"):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bench", action="store_true", help="Build the hardware bring-up bench instead")
     parser.add_argument("--build-dir", type=Path, default=LOCAL / "firmware")
     arguments = parser.parse_args()

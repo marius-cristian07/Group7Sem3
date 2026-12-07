@@ -5,7 +5,9 @@
 #include "pixel.pio.h"
 
 static uint sm;
+// pins for the red led the buzzer and the colour pixel
 static constexpr uint red = 7, buzzer = 20, pixel = 6;
+// sets up the led the buzzer tone and the pixel program and turns all off
 void init_outputs() {
     gpio_init(red);
     gpio_put(red, false);
@@ -30,17 +32,20 @@ void init_outputs() {
     pio_sm_put_blocking(pio0,sm,0);
 }
 
+// drives the outputs
+// a reminder blinks the pixel yellow and a warning flashes red with the buzzer
 void indicate(Output output, uint64_t now, bool restart, Feedback feedback) {
     static Output previous = Output::idle;
     static uint64_t start = 0;
     if (restart || previous != output) start = now;
     static uint32_t previous_color = 0;
     uint32_t color = output == Output::yellow && (now-start)%1000 < 500 ? 0xffff0000u : 0;
-    if (feedback == Feedback::pending) color = 0xffffff00u;  // white
-    if (feedback == Feedback::rejected) color = 0x00ffff00u; // magenta (GRB)
+    // white while a cancel is being sent and magenta when it was refused
+    if (feedback == Feedback::pending) color = 0xffffff00u;
+    if (feedback == Feedback::rejected) color = 0x00ffff00u;
+    // only sends a new colour when it changes
+    // waits between colours so the pixel takes each one
     if (previous_color != color) {
-        // One pixel consumes the first 24 bits after a reset. Separate color
-        // changes by the 30 us transmission and the WS2812 reset-low interval.
         static uint64_t next_write_us = 0;
         busy_wait_until(from_us_since_boot(next_write_us));
         pio_sm_put_blocking(pio0, sm, color);
@@ -48,6 +53,7 @@ void indicate(Output output, uint64_t now, bool restart, Feedback feedback) {
         next_write_us = time_us_64() + 350;
     }
     previous = output;
+    // the warning flashes and beeps three tenths of a second on and off
     bool alert = output == Output::warning && (now-start)%600 < 300;
     gpio_put(red, alert);
     pwm_set_gpio_level(buzzer, alert ? 500 : 0);

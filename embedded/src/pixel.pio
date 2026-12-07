@@ -1,3 +1,4 @@
+// sends colour bits to the pixel with a long pulse for one and short for zero
 .program pixel
 .side_set 1
 .wrap_target

@@ -9,10 +9,10 @@ COPY src ./src
 EXPOSE 8000
 CMD ["sh", "-ec", "alembic upgrade head && exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers 1"]
 
-# The test runner: the app plus test-only packages (compose service `tests`).
+# the test image is the app plus the test packages
 FROM app AS tests
 COPY requirements-dev.txt .
 RUN pip install --no-cache-dir -r requirements-dev.txt && pip check
 
-# The default target is the app itself.
+# the default image is the app on its own
 FROM app

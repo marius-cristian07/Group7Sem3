@@ -1,12 +1,15 @@
-// USB debug-probe exercise for the PicoBricks outputs, loaded into SRAM.
+// a test program for the board outputs loaded into memory with a debug probe
 #include "device.hpp"
 
+// the probe reads these to see the button presses and the output
 extern "C" { volatile unsigned bench_presses = 0, bench_output = 0, bench_last_press = 0; }
 int main() {
     init_outputs();
     init_button();
     Output mode = Output::yellow;
     uint64_t silence_at = 0;
+    // each press steps through yellow then warning then off
+    // the warning goes quiet after five seconds
     for (;;) {
         auto now = millis();
         int press = button_press(now);
