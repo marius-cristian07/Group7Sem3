@@ -15,6 +15,7 @@ export default function CleaningPanel({token, setSelected}) {
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const [revision,refresh] = useState(0)
+  const [confirming,setConfirming] = useState('')
   const retry = useRef({})
   function field(key,value) { setForm(old=>({...old,[key]:value})) }
   useEffect(()=>{
@@ -28,6 +29,12 @@ export default function CleaningPanel({token, setSelected}) {
       .then(setPreview).catch(()=>{if (!controller.signal.aborted) setPreview(null)}),200)
     return ()=>{clearTimeout(timer); controller.abort()}
   },[form,token])
+  // Delete asks once: the first press arms it for five seconds, the second deletes.
+  useEffect(()=>{
+    if (!confirming) return
+    const timer=setTimeout(()=>setConfirming(''),5000)
+    return ()=>clearTimeout(timer)
+  },[confirming])
   async function send(path,body,method='POST',idempotent=false) {
     setBusy(path+method); setError('')
     const fingerprint=JSON.stringify([path,body])
@@ -40,8 +47,8 @@ export default function CleaningPanel({token, setSelected}) {
       delete retry.current[fingerprint]
       if (result?.run_id) setSelected(result.run_id)
       if (result?.schedule_id) setEditing(result.schedule_id)
-      if (method === 'DELETE') field('active', false)
-      if (method === 'PUT' && body?.active) field('active', true)
+      if (method === 'PUT' && body) field('active', body.active)
+      if (method === 'DELETE') {setEditing(''); setForm(initial); setConfirming('')}
       refresh(r=>r+1)
     } catch(e) {setError(e.message)}
     finally {setBusy(false)}
@@ -57,17 +64,21 @@ export default function CleaningPanel({token, setSelected}) {
     {list.length > 0 && <div className="schedule-pick"><label>Schedule <select value={editing} onChange={e=>{
       const s=list.find(row=>row.schedule_id===e.target.value)
       setEditing(e.target.value)
+      setConfirming('')
       if (s) {const {schedule_id,preview,...settings}=s; setForm({...settings, scope:{all:true}})} else setForm(initial)
     }}><option value="">New schedule</option>{list.map(s=><option key={s.schedule_id} value={s.schedule_id}>
       {s.scope.zone || 'All desks'} · {s.start_local}–{s.end_local} · {s.weekdays.map(d=>days[d-1]).join(', ')}{s.active?'':' (disabled)'}
     </option>)}</select></label>
-      {current && (current.active
-        ? <button className="cancel" disabled={!!busy} aria-busy={busy==='schedules/'+editing+'DELETE'}
-            onClick={()=>send('schedules/'+editing,undefined,'DELETE')}>Disable schedule</button>
-        : <button disabled={!!busy} aria-busy={busy==='schedules/'+editing+'PUT'} onClick={()=>{
+      {current && <>
+        <button className={current.active ? 'secondary' : ''} disabled={!!busy} aria-busy={busy==='schedules/'+editing+'PUT'}
+          onClick={()=>{
             const {schedule_id,preview,...settings}=current
-            send('schedules/'+editing,{...settings,scope:{all:true},active:true},'PUT')
-          }}>Enable schedule</button>)}
+            send('schedules/'+editing,{...settings,scope:{all:true},active:!current.active},'PUT')
+          }}>{current.active ? 'Disable schedule' : 'Enable schedule'}</button>
+        <button className="cancel" disabled={!!busy} aria-busy={busy==='schedules/'+editing+'DELETE'}
+          onClick={()=>confirming===editing ? send('schedules/'+editing,undefined,'DELETE') : setConfirming(editing)}>
+          {confirming===editing ? 'Confirm delete' : 'Delete schedule'}</button>
+      </>}
     </div>}
     <section className="schedule-edit" aria-label={editing ? 'Edit schedule' : 'New schedule'}>
       <h3>{editing ? 'Edit schedule' : 'New schedule'}</h3>

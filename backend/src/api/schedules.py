@@ -81,8 +81,8 @@ def routes(service,auth):
         return await service.save(actor,body.model_dump(),key)
 
     @router.delete("/schedules/{key}",status_code=204)
-    async def disable(key: UUID,actor=Depends(auth.write)):
-        await service.save(actor,None,key)
+    async def delete(key: UUID,actor=Depends(auth.write)):
+        await service.delete(actor,key)
 
     @router.post("/group-moves",status_code=202)
     async def move(body: Group,actor=Depends(auth.write)):

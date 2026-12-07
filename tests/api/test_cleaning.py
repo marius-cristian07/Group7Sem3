@@ -139,14 +139,49 @@ async def test_editing_an_unknown_schedule_is_not_found(manager):
     assert response.json()["error"]["code"] == "unknown_schedule"
 
 
-async def test_deleting_a_schedule_disables_it(manager):
+async def test_disabling_a_schedule_keeps_it_but_inactive(manager):
+    # Given a saved schedule
     schedule = (await manager.save_schedule()).json()["schedule_id"]
 
-    response = await manager.delete(f"/api/schedules/{schedule}")
+    # When the manager saves it as not active
+    response = await manager.save_schedule(schedule, active=False)
 
-    assert response.status_code == 204
+    # Then it is still listed, switched off
+    assert response.status_code == 200
     saved, = (await manager.get("/api/schedules")).json()["items"]
     assert saved["active"] is False
+
+
+async def test_deleting_a_schedule_removes_it(manager):
+    # Given a saved schedule
+    schedule = (await manager.save_schedule()).json()["schedule_id"]
+
+    # When the manager deletes it
+    response = await manager.delete(f"/api/schedules/{schedule}")
+
+    # Then it is gone
+    assert response.status_code == 204
+    assert (await manager.get("/api/schedules")).json()["items"] == []
+
+
+async def test_deleting_a_schedule_keeps_its_past_runs(manager):
+    # Given a schedule that has already run
+    schedule = await one_minute_schedule(manager)
+    run = await run_now(manager, schedule)
+
+    # When the manager deletes the schedule
+    await manager.delete(f"/api/schedules/{schedule}")
+
+    # Then the run is still in the history
+    assert (await manager.get(f"/api/cleaning-runs/{run}")).status_code == 200
+    assert run in [r["run_id"] for r in (await manager.get("/api/cleaning-runs")).json()["items"]]
+
+
+async def test_deleting_an_unknown_schedule_is_not_found(manager):
+    response = await manager.delete(f"/api/schedules/{uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "unknown_schedule"
 
 
 # Run now: raise, then return when the window ends

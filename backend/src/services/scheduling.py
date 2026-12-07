@@ -69,6 +69,13 @@ class Scheduling:
             return {"items": [dict(schedule_id=s.id, **settings_of(s), preview=self.preview(settings_of(s)))
                               for s in rows]}
 
+    async def delete(self, actor, key):
+        Accounts.require_manager(actor)
+        async with self.repository.transaction() as db:
+            if not await db.scheduling.get(Schedule, key):
+                deny(404, "unknown_schedule")
+            await db.scheduling.delete_schedule(key)
+
     async def save(self, actor, settings, key=None):
         Accounts.require_manager(actor)
         async with self.repository.transaction() as db:
@@ -76,9 +83,6 @@ class Scheduling:
             row = await q.get(Schedule, key) if key else None
             if key and not row:
                 deny(404, "unknown_schedule")
-            if settings is None:
-                row.active = False
-                return
             preview = self.preview(settings)
             values = {name: settings[name] for name in SETTINGS}
             if row:

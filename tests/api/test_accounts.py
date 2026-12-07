@@ -259,6 +259,17 @@ async def test_employee_cannot_save_a_cleaning_schedule(alex):
     assert response.json()["error"]["code"] == "manager_required"
 
 
+async def test_employee_cannot_delete_a_cleaning_schedule(manager, alex):
+    # Given a schedule the manager saved
+    schedule = (await manager.save_schedule()).json()["schedule_id"]
+
+    # When an employee tries to delete it, Then it is refused
+    response = await alex.delete(f"/api/schedules/{schedule}")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "manager_required"
+
+
 async def test_employee_cannot_resolve_an_uncertain_command(alex):
     response = await alex.resolve(uuid4())
 

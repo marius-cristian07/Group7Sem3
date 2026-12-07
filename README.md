@@ -109,6 +109,8 @@ laptop. `python embedded/bench.py` builds the hardware bring-up bench and loads 
 - **`.env` is optional.** An existing `.env` keeps working; anything it leaves out takes the default. For the board
   add `PICO_MODE=physical`: the default `PICO_DEVICE_ID=picobricks` matches boards flashed before, so no reflash is
   needed. The old settings files (`.local/physical.json`, `mock.json`, `api_keys.json`) are no longer read.
+- **`DELETE /api/schedules/{id}` now deletes the schedule.** It used to only disable it; disable one with
+  `PUT /api/schedules/{id}` and `"active": false`. Runs of a deleted schedule stay in Recent moves.
 - **Removed from the API:** `GET /api/desks/{id}/history` (reading history is no longer stored), diagnostic events,
   and the unused desk fields `available`, `baseline_posture`, `last_discovered_at`, `manufacturer` and `zone`.
 

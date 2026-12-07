@@ -1,4 +1,4 @@
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select, update
 
 from src.repositories.models import (CleaningRun, Desk, DeskClaim, DeskCommand, LoginSession, Notification, Schedule,
                                      User)
@@ -61,6 +61,11 @@ class SchedulingQueries:
     async def add(self, row):
         self.session.add(row)
         await self.session.flush()
+
+    async def delete_schedule(self, key):
+        # Its runs stay in the history: they copied the heights they need when they started.
+        await self.session.execute(update(CleaningRun).where(CleaningRun.schedule_id == key).values(schedule_id=None))
+        await self.session.execute(delete(Schedule).where(Schedule.id == key))
 
     async def schedules(self):
         return list(await self.session.scalars(select(Schedule).order_by(Schedule.next_start_at)))
