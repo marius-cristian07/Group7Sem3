@@ -1,8 +1,5 @@
-"""Cleaning schedules: windows in Copenhagen time that raise the desks, then return them.
-
-The tests start on Wednesday 2 December 2026 at 10:00 in Copenhagen (09:00 UTC). The manager
-is the operator, with the dashboard open and the Pico connected.
-"""
+# cleaning schedules that raise desks in a window and lower them after
+# tests start on wednesday at ten in copenhagen with the manager as operator
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -11,8 +8,8 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 
+# a schedule whose window is one minute long and does not start during the test
 async def one_minute_schedule(manager, **changes):
-    """A schedule whose window lasts one minute and does not start during the test."""
     response = await manager.save_schedule(start_local="18:00", end_local="18:01", **changes)
     assert response.status_code == 201, response.text
     return response.json()["schedule_id"]
@@ -28,9 +25,7 @@ def utc(text):
     return datetime.fromisoformat(text).astimezone(UTC)
 
 
-# Saving, previewing, editing and deleting
-
-
+# saving previewing editing and deleting
 async def test_manager_saves_a_schedule(manager):
     await manager.save_schedule(weekdays=[1, 3], start_local="19:00", end_local="05:30")
 
@@ -87,7 +82,7 @@ async def test_preview_skips_days_that_are_not_selected(manager):
 
 
 async def test_preview_flags_a_start_time_skipped_by_the_spring_clock_change(manager, clock):
-    clock.now = datetime(2027, 3, 27, 12, tzinfo=UTC)  # the clocks go forward at 02:00 on Sunday 28 March
+    clock.now = datetime(2027, 3, 27, 12, tzinfo=UTC)
     await manager.sign_in()
 
     response = await manager.post("/api/schedules/preview", {
@@ -99,7 +94,7 @@ async def test_preview_flags_a_start_time_skipped_by_the_spring_clock_change(man
 
 
 async def test_preview_moves_a_return_time_skipped_by_the_spring_clock_change(manager, clock):
-    clock.now = datetime(2027, 3, 27, 12, tzinfo=UTC)  # the clocks go forward at 02:00 on Sunday 28 March
+    clock.now = datetime(2027, 3, 27, 12, tzinfo=UTC)
     await manager.sign_in()
 
     response = await manager.post("/api/schedules/preview", {
@@ -107,11 +102,11 @@ async def test_preview_moves_a_return_time_skipped_by_the_spring_clock_change(ma
         "start_local": "01:00", "end_local": "02:20"})
 
     assert response.json()["adjustment"] == "adjusted_return"
-    assert utc(response.json()["end_utc"]) == datetime(2027, 3, 28, 1, tzinfo=UTC)  # 03:00 summer time
+    assert utc(response.json()["end_utc"]) == datetime(2027, 3, 28, 1, tzinfo=UTC)
 
 
 async def test_preview_uses_the_first_of_two_repeated_times_in_autumn(manager, clock):
-    clock.now = datetime(2027, 10, 30, 12, tzinfo=UTC)  # the clocks go back at 03:00 on Sunday 31 October
+    clock.now = datetime(2027, 10, 30, 12, tzinfo=UTC)
     await manager.sign_in()
 
     response = await manager.post("/api/schedules/preview", {
@@ -140,39 +135,39 @@ async def test_editing_an_unknown_schedule_is_not_found(manager):
 
 
 async def test_disabling_a_schedule_keeps_it_but_inactive(manager):
-    # Given a saved schedule
+    # given a saved schedule
     schedule = (await manager.save_schedule()).json()["schedule_id"]
 
-    # When the manager saves it as not active
+    # when the manager saves it as not active
     response = await manager.save_schedule(schedule, active=False)
 
-    # Then it is still listed, switched off
+    # then it is still listed switched off
     assert response.status_code == 200
     saved, = (await manager.get("/api/schedules")).json()["items"]
     assert saved["active"] is False
 
 
 async def test_deleting_a_schedule_removes_it(manager):
-    # Given a saved schedule
+    # given a saved schedule
     schedule = (await manager.save_schedule()).json()["schedule_id"]
 
-    # When the manager deletes it
+    # when the manager deletes it
     response = await manager.delete(f"/api/schedules/{schedule}")
 
-    # Then it is gone
+    # then it is gone
     assert response.status_code == 204
     assert (await manager.get("/api/schedules")).json()["items"] == []
 
 
 async def test_deleting_a_schedule_keeps_its_past_runs(manager):
-    # Given a schedule that has already run
+    # given a schedule that has already run
     schedule = await one_minute_schedule(manager)
     run = await run_now(manager, schedule)
 
-    # When the manager deletes the schedule
+    # when the manager deletes the schedule
     await manager.delete(f"/api/schedules/{schedule}")
 
-    # Then the run is still in the history
+    # then the run is still in the history
     assert (await manager.get(f"/api/cleaning-runs/{run}")).status_code == 200
     assert run in [r["run_id"] for r in (await manager.get("/api/cleaning-runs")).json()["items"]]
 
@@ -184,9 +179,7 @@ async def test_deleting_an_unknown_schedule_is_not_found(manager):
     assert response.json()["error"]["code"] == "unknown_schedule"
 
 
-# Run now: raise, then return when the window ends
-
-
+# run now raises the desks then lowers them when the window ends
 async def test_run_now_raises_every_desk(manager, simulator, office):
     run = await run_now(manager, await one_minute_schedule(manager))
 
@@ -262,7 +255,7 @@ async def test_desk_moved_away_and_back_during_the_window_is_not_returned(manage
     await office.wait(seconds=12)
     moved_twice = simulator.desks["desk-1"].activations + 2
 
-    simulator.set("desk-1", activations=moved_twice)  # same height as before: only the counter shows it
+    simulator.set("desk-1", activations=moved_twice)
     await office.wait(minutes=1, seconds=20)
 
     assert (await manager.results(run, "return"))["desk-1"] == ("skipped", "intervening_change")
@@ -279,9 +272,7 @@ async def test_same_request_id_twice_starts_one_run(manager):
     assert again.json()["run_id"] == first.json()["run_id"]
 
 
-# Cancelling a run
-
-
+# cancelling a run
 async def test_cancelling_the_raise_warning_stops_every_desk(manager, simulator, office):
     run = await run_now(manager, await one_minute_schedule(manager))
     await office.wait(seconds=1)
@@ -305,9 +296,7 @@ async def test_cancelling_the_return_warning_leaves_the_desks_raised(manager, pi
     assert all(simulator.height(d) == 1150 for d in simulator.desks)
 
 
-# Scheduled windows, missed windows and restarts
-
-
+# scheduled windows missed windows and restarts
 async def test_window_starts_by_itself_at_its_start_time(manager, simulator, office):
     await manager.save_schedule(weekdays=[3], start_local="10:01", end_local="10:03")
 

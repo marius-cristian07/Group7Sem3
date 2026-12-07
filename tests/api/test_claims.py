@@ -1,4 +1,4 @@
-"""Desk claims: one claim per person, one claimant per desk, claim and release."""
+# desk claims with one claim per person and one person per desk
 import asyncio
 
 import pytest

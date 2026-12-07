@@ -1,16 +1,13 @@
-"""Sitting reminders: continuous sitting by the claimant is timed against their limit.
-
-In these tests alex's sitting limit is one minute. Alex claims the desk at the start
-and is the operator, so the shared Pico shows alex's reminders.
-"""
+# sitting reminders timed against the limit of the person at the desk
+# alex holds the desk and the pico with a one minute limit
 import pytest
 
 pytestmark = pytest.mark.anyio
 
 
+# the desk alex claimed at sitting height with a one minute limit
 @pytest.fixture
 async def sitting_desk(alex, claimed_desk):
-    """alex's claimed desk at sitting height, with alex's sitting limit set to one minute."""
     await alex.save_preferences(sit_limit_min=1)
     return claimed_desk
 

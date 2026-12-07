@@ -1,4 +1,4 @@
-"""Accounts: signing in, sessions, CSRF and Origin checks, preferences and manager-only access."""
+# signing in sessions csrf and origin checks preferences and manager only routes
 from uuid import uuid4
 
 import pytest
@@ -6,9 +6,7 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 
-# Signing in
-
-
+# signing in
 async def test_employee_signs_in_with_email_and_password(office):
     browser = office.browser("alex")
 
@@ -61,9 +59,7 @@ async def test_signing_in_from_another_origin_is_refused(office):
     assert response.json()["error"]["code"] == "invalid_origin"
 
 
-# Sessions
-
-
+# sessions
 async def test_signed_in_user_reads_their_own_identity(alex):
     response = await alex.get("/api/auth/me")
 
@@ -151,9 +147,7 @@ async def test_session_is_still_valid_just_before_eight_hours(alex, clock):
     assert response.status_code == 200
 
 
-# CSRF and Origin on changes
-
-
+# csrf and origin checks on changes
 async def test_change_without_csrf_token_is_refused(alex, desk):
     response = await alex.request("POST", f"/api/desks/{desk}/claim", csrf=False)
 
@@ -184,9 +178,7 @@ async def test_change_without_an_origin_header_is_refused(alex, desk):
     assert response.json()["error"]["code"] == "invalid_origin"
 
 
-# Preferences
-
-
+# preferences
 async def test_new_user_has_default_preferences(alex):
     preferences = await alex.preferences()
 
@@ -230,9 +222,7 @@ async def test_preferences_must_be_whole_numbers(alex):
     assert response.json()["error"]["code"] == "invalid_fields"
 
 
-# Manager-only endpoints
-
-
+# manager only routes
 @pytest.mark.parametrize("method, path", [
     ("GET", "/api/errors"),
     ("GET", "/api/schedules"),
@@ -260,10 +250,10 @@ async def test_employee_cannot_save_a_cleaning_schedule(alex):
 
 
 async def test_employee_cannot_delete_a_cleaning_schedule(manager, alex):
-    # Given a schedule the manager saved
+    # given a schedule the manager saved
     schedule = (await manager.save_schedule()).json()["schedule_id"]
 
-    # When an employee tries to delete it, Then it is refused
+    # when an employee tries to delete it then it is refused
     response = await alex.delete(f"/api/schedules/{schedule}")
 
     assert response.status_code == 403

@@ -1,8 +1,5 @@
-"""Movement: warning first, a cancellable 10 second countdown, then exactly one move.
-
-In these tests the Pico and alex's dashboard are open, so a warning is received
-during the first second of waiting. The countdown runs from that moment.
-"""
+# every move warns first then counts down ten seconds then moves once
+# the pico and the dashboard of alex are open so warnings show at once
 import asyncio
 from datetime import datetime, timedelta
 from uuid import uuid4
@@ -18,17 +15,15 @@ async def start_move(alex, desk, target_mm=1000):
     return response.json()["command_id"]
 
 
+# a move whose reply from the simulator was lost so nobody knows if it happened
 async def uncertain_move(alex, desk, simulator, office):
-    """A move whose reply from the simulator was lost, so nobody knows if it happened."""
     simulator.reply = "lost"
     command = await start_move(alex, desk)
     await office.wait(seconds=11)
     return command
 
 
-# Warning and countdown
-
-
+# warning and countdown
 async def test_move_request_starts_with_a_warning(alex, claimed_desk, simulator):
     response = await alex.move(claimed_desk, 1000)
 
@@ -100,9 +95,7 @@ async def test_command_history_lists_every_state_it_passed(alex, claimed_desk, o
     assert states == ["warning", "countdown", "dispatch_reserved", "moving", "completed"]
 
 
-# Never sent without both warnings received
-
-
+# never sent unless both the pico and dashboard showed the warning
 async def test_move_is_never_sent_if_the_dashboard_never_shows_the_warning(alex, claimed_desk, simulator, office):
     await alex.close_dashboard()
     command = await start_move(alex, claimed_desk)
@@ -196,8 +189,8 @@ async def test_backend_restart_during_the_countdown_blocks_the_move(alex, claime
     await office.wait(seconds=1)
 
     await office.stop()
-    clock.advance(seconds=3)  # the backend is down for three seconds
-    await office.start()      # the Pico and the dashboard reconnect at once
+    clock.advance(seconds=3)
+    await office.start()
     await office.wait(seconds=10)
 
     status = await alex.command(command)
@@ -205,9 +198,7 @@ async def test_backend_restart_during_the_countdown_blocks_the_move(alex, claime
     assert simulator.moves == []
 
 
-# Cancelling
-
-
+# cancelling
 async def test_cancelling_during_the_countdown_stops_the_move(alex, claimed_desk, simulator, office):
     command = await start_move(alex, claimed_desk)
     await office.wait(seconds=1)
@@ -241,9 +232,7 @@ async def test_cancelling_after_the_move_was_sent_is_too_late(alex, claimed_desk
     assert response.json()["error"]["code"] == "too_late_to_cancel"
 
 
-# Who may move what
-
-
+# who may move what
 async def test_employee_cannot_move_a_desk_they_have_not_claimed(alex, desk):
     response = await alex.move(desk, 1000)
 
@@ -286,9 +275,7 @@ async def test_releasing_the_claim_during_the_countdown_blocks_the_move(manager,
     assert simulator.moves == []
 
 
-# Desk faults block movement
-
-
+# desk faults block movement
 async def test_desk_in_error_blocks_movement(alex, claimed_desk, simulator, office):
     simulator.set(claimed_desk, anti_collision=True)
     await office.wait(seconds=1)
@@ -331,7 +318,7 @@ async def test_collision_while_moving_fails_the_command(alex, claimed_desk, simu
 
 
 async def test_move_that_does_not_settle_within_35_seconds_becomes_uncertain(alex, claimed_desk, simulator, office):
-    simulator.moves_instantly = False  # the desk never reaches the target
+    simulator.moves_instantly = False
     command = await start_move(alex, claimed_desk)
     await office.wait(seconds=11)
 
@@ -359,10 +346,10 @@ async def test_reading_that_started_before_the_move_was_accepted_does_not_comple
                                                                                      office):
     simulator.moves_instantly = False
     command = await start_move(alex, claimed_desk)
-    await office.wait(seconds=11)  # the move was accepted during this last second
+    await office.wait(seconds=11)
     simulator.set(claimed_desk, height_mm=1000)
 
-    await office.run_background_loops()  # a reading taken at the same moment as the acceptance
+    await office.run_background_loops()
 
     assert (await alex.command(command))["state"] == "moving"
 
@@ -372,7 +359,7 @@ async def test_cancel_at_the_moment_the_countdown_ends_sends_at_most_once(alex, 
                                                                          clock, cancel_first):
     command = await start_move(alex, claimed_desk)
     await office.wait(seconds=10)
-    clock.advance(seconds=1)  # the countdown has just ended
+    clock.advance(seconds=1)
 
     cancel, dispatch = alex.cancel(command), office.run_background_loops()
     results = await asyncio.gather(*((cancel, dispatch) if cancel_first else (dispatch, cancel)))
@@ -394,9 +381,7 @@ async def test_closing_the_dashboard_after_the_move_is_reserved_still_blocks_it(
     assert simulator.moves == []
 
 
-# One move per request and per desk
-
-
+# one move per request and per desk
 async def test_same_request_id_twice_creates_one_move(alex, claimed_desk, simulator, office):
     request_id = uuid4()
 
@@ -443,9 +428,7 @@ async def test_two_different_moves_at_once_create_one_command(alex, claimed_desk
     assert sorted(r.status_code for r in responses) == [202, 409]
 
 
-# Unknown outcome becomes uncertain
-
-
+# an unknown result becomes uncertain
 @pytest.mark.parametrize("reply, reason", [
     pytest.param("lost", "unconfirmed_put", id="reply lost"),
     pytest.param("wrong_height", "target_mismatch", id="reply with another height"),

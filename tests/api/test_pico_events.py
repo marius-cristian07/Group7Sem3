@@ -1,12 +1,10 @@
-"""The shared Pico: heartbeats, credentials, what it shows, and who it follows (the operator)."""
+# the shared pico with heartbeats credentials what it shows and who it follows
 import pytest
 
 pytestmark = pytest.mark.anyio
 
 
-# Online and offline
-
-
+# online and offline
 async def test_dashboard_names_the_mock_pico_as_the_warning_device(alex, desk):
     view = await alex.desk(desk)
 
@@ -38,9 +36,7 @@ async def test_pico_comes_back_online_with_its_next_heartbeat(alex, desk, pico, 
     assert (await alex.desk(desk))["warning_device_online"]
 
 
-# Credentials
-
-
+# credentials
 async def test_pico_heartbeat_returns_the_server_time(pico, clock):
     response = await pico.request("POST", "heartbeat", {})
 
@@ -61,9 +57,7 @@ async def test_unknown_pico_is_rejected(pico):
     assert response.status_code == 401
 
 
-# What the Pico shows
-
-
+# what the pico shows
 async def test_pico_shows_nothing_when_there_is_nothing_to_show(pico):
     assert await pico.look() is None
 
@@ -95,9 +89,7 @@ async def test_pico_repeating_a_cancel_is_harmless(alex, claimed_desk, pico):
     assert response.status_code == 200
 
 
-# The operator: the most recent sign-in
-
-
+# the operator is whoever signed in last
 async def test_last_person_to_sign_in_becomes_the_operator(manager, alex, desk):
     response = await manager.group_move([desk], 1000)
 

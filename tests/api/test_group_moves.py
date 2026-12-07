@@ -1,7 +1,5 @@
-"""Group moves: the manager moves several desks with one warning and one cancel for the group.
-
-The manager is the operator in these tests, with the dashboard open and the Pico connected.
-"""
+# group moves where the manager moves many desks with one warning
+# the manager is the operator with the dashboard open and the pico connected
 import asyncio
 
 import pytest

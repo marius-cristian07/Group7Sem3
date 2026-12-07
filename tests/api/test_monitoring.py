@@ -1,4 +1,4 @@
-"""Monitoring: desks read from the simulator, shown with height, posture and freshness."""
+# desks read from the simulator and shown with height posture and freshness
 from dataclasses import replace
 
 import pytest
@@ -6,9 +6,7 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 
-# What the dashboard shows
-
-
+# what the dashboard shows
 async def test_dashboard_lists_all_seven_desks(alex):
     floor = await alex.desks()
 
@@ -62,9 +60,7 @@ async def test_unknown_desk_is_not_found(alex):
     assert response.json()["error"]["code"] == "unknown_desk"
 
 
-# Posture
-
-
+# posture
 @pytest.mark.parametrize("changes, posture", [
     pytest.param({"height_mm": 720}, "seated", id="low and still"),
     pytest.param({"height_mm": 1100}, "standing", id="high and still"),
@@ -93,7 +89,7 @@ async def test_unclaimed_desk_is_standing_from_1000_mm(alex, desk, simulator, of
 
 
 async def test_claimants_own_heights_decide_seated_or_standing(alex, claimed_desk, simulator, office):
-    await alex.save_preferences(sit_mm=800, stand_mm=1000)  # midpoint 900 mm
+    await alex.save_preferences(sit_mm=800, stand_mm=1000)
     simulator.set(claimed_desk, height_mm=950)
 
     await office.wait(seconds=1)
@@ -109,9 +105,7 @@ async def test_fault_flag_is_reported_as_an_active_fault(alex, desk, simulator, 
     assert (await alex.desk(desk))["active_fault"]
 
 
-# Freshness
-
-
+# freshness
 async def test_desk_data_is_fresh_while_the_simulator_answers(alex, desk, office):
     await office.wait(seconds=10)
 
@@ -211,7 +205,7 @@ async def test_desk_that_cannot_be_read_is_retried_less_and_less_often(desk, sim
 
     await office.wait(seconds=20)
 
-    # Retries after 1, 2, 4 and then every 5 seconds, instead of every second.
+    # retries after one two and four seconds then every five seconds
     assert simulator.reads.count(desk) == 6
 
 
@@ -230,9 +224,7 @@ async def test_rejected_simulator_key_is_reported(alex, simulator, office):
     assert (floor["monitoring"], floor["diagnostic"]) == ("degraded", "simulator authentication failed (401)")
 
 
-# Error history (manager only)
-
-
+# error history which only managers see
 async def test_manager_sees_a_desks_error_history(manager, desk, simulator, office):
     simulator.set(desk, errors=((120, 93),))
     await office.wait(seconds=1)
@@ -255,7 +247,7 @@ async def test_error_seen_again_after_a_simulator_reset_is_recorded_again(manage
     simulator.set(desk, errors=((120, 93),), activations=4)
     await office.wait(seconds=1)
 
-    simulator.set(desk, activations=0)  # counters going down mean the simulator was reset
+    simulator.set(desk, activations=0)
     await office.wait(seconds=1)
 
     errors = (await manager.get(f"/api/errors?desk_id={desk}")).json()["items"]

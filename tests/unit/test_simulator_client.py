@@ -1,4 +1,4 @@
-"""The WiFi2BLE simulator client accepts only well-formed desk replies."""
+# the simulator client accepts only well formed desk replies
 import httpx
 import pytest
 
