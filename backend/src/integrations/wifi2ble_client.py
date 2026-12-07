@@ -5,18 +5,20 @@ import httpx
 from pydantic import BaseModel, ConfigDict, StringConstraints, TypeAdapter, ValidationError
 
 
+# any problem talking to the simulator with the http status when there was one
 class IntegrationError(Exception):
-    """A source read failed. Messages are safe to publish in logs."""
 
     def __init__(self, message, status=None):
         super().__init__(message)
         self.status = status
 
 
+# desk ids look like bluetooth addresses such as six pairs of hex digits
 DeskId = Annotated[str, StringConstraints(pattern=r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")]
 discovery = TypeAdapter(list[DeskId])
 
 
+# the json shapes the simulator sends checked strictly so bad data is caught early
 class VendorRecord(BaseModel):
     model_config = ConfigDict(strict=True)
 
@@ -53,6 +55,7 @@ class SnapshotPayload(VendorRecord):
     lastErrors: list[HistoricalError]
 
 
+# one desk reading turned into the names the backend uses
 @dataclass(frozen=True)
 class Snapshot:
     desk_id: str
@@ -70,11 +73,14 @@ class Snapshot:
     errors: tuple[tuple[int, int], ...]
 
 
+# talks to the supplied desk simulator over its rest api
+# the api key is part of every path
 class Wifi2BleClient:
     def __init__(self, http: httpx.AsyncClient, api_key: str):
         self.http = http
         self.desks_path = f"{api_key}/desks"
 
+    # any http error or bad json becomes an integration error
     async def _get(self, path):
         try:
             response = await self.http.get(path)
@@ -93,6 +99,8 @@ class Wifi2BleClient:
         except ValidationError:
             raise IntegrationError("invalid discovery response") from None
 
+    # asks the desk to move and returns the height the simulator accepted
+    # if the answer is unclear the move counts as unconfirmed
     async def set_target_mm(self, desk_id: str, target: int) -> int:
         try:
             response = await self.http.put(f"{self.desks_path}/{desk_id}/state", json={"position_mm": target},

@@ -12,8 +12,8 @@ class StorageError(Exception):
     pass
 
 
+# all desk columns with the id named desk id like the api uses
 def desk_columns():
-    """Every desk column, with the key named desk_id as the API names it."""
     return [column for column in Desk.__table__.c if column.name != "id"] + [Desk.id.label("desk_id")]
 
 
@@ -29,8 +29,8 @@ class DeskRepository:
         except SQLAlchemyError:
             raise StorageError("desk storage unavailable") from None
 
+    # adds new desks from the simulator to the next free spots in a four wide grid
     async def discover(self, ids):
-        """One poll owner allocates stable row-major slots for new desks."""
         async with self._transaction() as session:
             known = {r.id: r.y * 4 + r.x for r in await session.execute(select(Desk.id, Desk.x, Desk.y))}
             slot = max(known.values(), default=-1) + 1
@@ -41,9 +41,9 @@ class DeskRepository:
             rows = await session.execute(select(*desk_columns()))
             return [dict(row) for row in rows.mappings()]
 
+    # marks a desk stale offline or unknown and lets the caller update sitting
     @asynccontextmanager
     async def transition(self, desk_id, state, at):
-        """The desk turned stale, offline or unknown."""
         async with self._transaction() as session:
             change = dict(continuity=state, last_gap_at=at)
             if state in ("offline", "unknown"):
@@ -51,6 +51,7 @@ class DeskRepository:
             await session.execute(update(Desk).where(Desk.id == desk_id).values(**change))
             yield ReminderQueries(session)
 
+    # saves a fresh reading and any new errors in one transaction
     @asynccontextmanager
     async def observe(self, snapshot, at, values, generation, read_started, previous, evidence):
         key = snapshot.desk_id
@@ -68,6 +69,8 @@ class DeskRepository:
         async with self._transaction() as session:
             return [dict(r) for r in (await session.execute(statement)).mappings()]
 
+    # the floor plan query with who claims each desk
+    # plus the viewers own sitting time reminder and latest move
     def _floor(self, viewer):
         if viewer is None:
             return select(*desk_columns())
@@ -77,7 +80,6 @@ class DeskRepository:
         active_claim = and_(DeskClaim.desk_id == Desk.id, DeskClaim.released_at.is_(None))
         viewer_user = User.__table__.alias("viewer_user")
         manager = select(viewer_user.c.id).where(viewer_user.c.id == viewer, viewer_user.c.role == "manager").exists()
-        # Run members that were skipped before a command was made have no session and are not shown.
         latest_command = (select(DeskCommand.id).where(DeskCommand.desk_id == Desk.id,
                           DeskCommand.session_id.is_not(None), or_(manager, DeskClaim.user_id == viewer))
                           .order_by(DeskCommand.created_at.desc()).limit(1).correlate(Desk, DeskClaim).scalar_subquery())
@@ -101,6 +103,7 @@ class DeskRepository:
         rows = await self._rows(self._floor(viewer).where(Desk.id == key))
         return rows[0] if rows else None
 
+    # newest errors first for one desk or all of them
     async def errors(self, key, limit):
         query = select(DeskError.__table__)
         if key is not None:

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.services.accounts import AccountError, SESSION_SECONDS
 
 
+# the signed session cookie the browser keeps after sign in
 COOKIE = "smartoffice_session"
 
 
@@ -15,11 +16,13 @@ class Login(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+# refuses requests that come from another website
 def same_origin(request):
     if request.headers.get("origin") != f"{request.url.scheme}://{request.url.netloc}":
         raise AccountError(403, "invalid_origin", "Send the request from the application origin")
 
 
+# route guards that find who is signed in from the session cookie
 class BrowserAuth:
     def __init__(self, accounts):
         self.accounts = accounts
@@ -27,6 +30,7 @@ class BrowserAuth:
     async def current(self, request: Request):
         return await self.accounts.restore(request.cookies.get(COOKIE))
 
+    # for changes the request must also come from our page and carry the csrf token
     async def write(self, request: Request):
         actor = await self.current(request)
         same_origin(request)
@@ -35,6 +39,7 @@ class BrowserAuth:
             raise AccountError(403, "invalid_csrf", "Refresh the session and try again")
         return actor
 
+    # only managers get past this one
     async def manager(self, request: Request):
         actor = await self.current(request)
         self.accounts.require_manager(actor)
@@ -44,6 +49,7 @@ class BrowserAuth:
 def routes(auth):
     router = APIRouter(prefix="/api/auth")
 
+    # checks the password and sets the session cookie that javascript cannot read
     @router.post("/login")
     async def login(data: Login, request: Request, response: Response):
         same_origin(request)

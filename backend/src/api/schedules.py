@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from src.services.accounts import Accounts
 
 
+# every request body here refuses fields it does not know
 class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -15,6 +16,7 @@ class All(Body):
     all: Literal[True]
 
 
+# a list of desks without repeats sorted so the same group looks the same
 class SelectedDesks(Body):
     desk_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
 
@@ -26,10 +28,12 @@ class SelectedDesks(Body):
         return self
 
 
+# the height range the simulator desks can reach and a clock time like eighteen hundred
 Height = Annotated[StrictInt, Field(ge=680,le=1320)]
 Wall = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 
 
+# a weekly cleaning window that raises desks at the start and lowers them at the end
 class Window(Body):
     scope: All
     timezone: Literal["Europe/Copenhagen"]
@@ -49,11 +53,13 @@ class Window(Body):
         return self
 
 
+# start a saved cleaning schedule now
 class Manual(Body):
     schedule_id: UUID
     client_request_id: UUID
 
 
+# move all desks or some desks to one height
 class Group(Body):
     scope: All | SelectedDesks
     target_mm: Height
@@ -67,6 +73,7 @@ def routes(service,auth):
     async def schedules(actor=Depends(auth.current)):
         return await service.schedules(actor)
 
+    # shows when the next window would start and end before saving it
     @router.post("/schedules/preview")
     async def preview(body: Window,actor=Depends(auth.write)):
         Accounts.require_manager(actor)
@@ -100,10 +107,12 @@ def routes(service,auth):
     async def detail(key:UUID,actor=Depends(auth.current)):
         return await service.runs(actor,key)
 
+    # lowers the desks of a cleaning run back to the return height
     @router.post("/cleaning-runs/{key}/return")
     async def resume(key:UUID,actor=Depends(auth.write)):
         return await service.decide_return(actor,key)
 
+    # cancels a group move or cleaning run while its warning counts down
     @router.post("/operations/{key}/cancel")
     async def cancel(key:UUID,actor=Depends(auth.write)):
         return await service.cancel(actor,key)

@@ -6,10 +6,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 
+# claiming a desk takes no fields so any extra field is refused
 class EmptyClaim(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# the latest reading the simulator gave for a desk
 class TelemetryView(BaseModel):
     height_mm: int | None
     speed_mm_s: int | None
@@ -25,11 +27,13 @@ class TelemetryView(BaseModel):
     continuity: str
 
 
+# how long the person at the desk has been sitting and their reminder state
 class SittingView(BaseModel):
     seconds: int
     reminder: Literal["pending", "delivered", "acknowledge", "snooze"] | None
 
 
+# everything the dashboard shows about one desk
 class DeskView(TelemetryView):
     warning_device_online: bool = False
     warning_device: Literal["physical", "mock"] | None = None
@@ -49,6 +53,7 @@ class DeskView(TelemetryView):
     available_to_claim: bool
 
 
+# all desks plus whether the monitor can reach the simulator
 class DeskList(BaseModel):
     items: list[DeskView]
     monitoring: Literal["starting", "online", "degraded"]
@@ -67,6 +72,7 @@ def routes(monitor, database, accounts, auth):
     async def detail(desk_id: str, actor=Depends(auth.current)):
         return await monitor.detail(desk_id, actor.user_id)
 
+    # claim makes the desk yours and release gives it back
     @router.post("/desks/{desk_id}/claim")
     async def claim(desk_id: str, body: EmptyClaim | None = None, actor=Depends(auth.write)):
         return await accounts.ownership(actor, desk_id)
@@ -75,6 +81,7 @@ def routes(monitor, database, accounts, auth):
     async def release(desk_id: str, actor=Depends(auth.write)):
         await accounts.ownership(actor, desk_id, release=True)
 
+    # live means the process runs and ready means the database is usable too
     @router.get("/health/live")
     async def live():
         return {"status": "live"}

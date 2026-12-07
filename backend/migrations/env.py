@@ -5,6 +5,7 @@ from src.config import database_url
 from src.repositories.models import Base
 
 
+# alembic runs this file to apply the migrations to the database in the settings
 if context.is_offline_mode():
     context.configure(url=database_url(), target_metadata=Base.metadata, literal_binds=True)
     with context.begin_transaction():

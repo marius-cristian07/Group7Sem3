@@ -1,22 +1,16 @@
-"""The SmartOffice schema: eleven tables (the models are in src/repositories/models.py).
-
-This single baseline replaces migrations 001-007. A database built by those
-cannot be upgraded; Compose now uses a new volume, so it starts empty.
-
-It also writes the three demo accounts with the passwords in the README. Passwords are stored as plain
-text on purpose: this is a local demo.
-"""
 from uuid import uuid4
 
 from alembic import op
 import sqlalchemy as sa
 
 
+# the one migration that builds the whole database
 revision = "001"
 down_revision = None
 branch_labels = None
 depends_on = None
 
+# the three fixed demo accounts with plain text passwords for local demos only
 DEMO_ACCOUNTS = [
     ("manager@smartoffice.test", "demo-manager-password", "manager"),
     ("alex@smartoffice.test", "demo-alex-password", "employee"),
@@ -24,6 +18,7 @@ DEMO_ACCOUNTS = [
 ]
 
 
+# creates every table index and check that the models describe
 def upgrade():
     op.create_table('desks',
     sa.Column('id', sa.String(), nullable=False),
@@ -68,6 +63,7 @@ def upgrade():
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('email')
     )
+    # adds the demo accounts right after the users table exists
     op.bulk_insert(users, [dict(id=uuid4(), email=email, password=password, role=role)
                            for email, password, role in DEMO_ACCOUNTS])
     op.create_table('desk_claims',
@@ -227,6 +223,7 @@ def upgrade():
     op.create_index(op.f('ix_notifications_expires_at'), 'notifications', ['expires_at'], unique=False)
 
 
+# removes everything in reverse order
 def downgrade():
     for table in ("notifications", "command_history", "desk_commands", "sitting_episodes", "cleaning_runs",
                   "schedules", "login_sessions", "desk_errors", "desk_claims", "users", "desks"):

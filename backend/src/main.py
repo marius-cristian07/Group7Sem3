@@ -31,18 +31,20 @@ from src.services.presence import Presence
 from src.config import app_secret, pico_settings
 
 
+# builds the whole backend
+# tests pass a fake simulator and a fake clock and turn off the background loops
 def create_app(source=None, clock=None, background=True):
-    """Build the app. Tests pass a fake desk source and clock and drive the loops themselves."""
     database = Database()
-    # HTTPX info logs include request URLs, which carry the vendor credential.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     client = None
+    # without a fake the backend talks to the real desk simulator over http
     if source is None:
         client = httpx.AsyncClient(base_url=os.environ["SIMULATOR_BASE_URL"],
                                    timeout=1.0, trust_env=False)
         source = Wifi2BleClient(client, os.environ["SIMULATOR_API_KEY"])
-    presence = Presence()  # in memory: see src/services/presence.py
-    pico = pico_settings()  # the one shared Pico, from .env
+    # remembers which dashboards and pico are open right now
+    presence = Presence()
+    pico = pico_settings()
     timing = {} if clock is None else {"clock": clock, "monotonic": lambda: clock().timestamp()}
     monitor = Monitoring(source, DeskRepository(database.sessions), presence=presence, pico=pico, **timing)
 
@@ -51,6 +53,7 @@ def create_app(source=None, clock=None, background=True):
 
     scheduling = Scheduling(control)
 
+    # starts the monitor and the move and schedule loops and stops them on shutdown
     @asynccontextmanager
     async def lifespan(app):
         loops = [monitor.run, control.run, scheduling.run] if background else []
@@ -58,7 +61,6 @@ def create_app(source=None, clock=None, background=True):
         try:
             yield
         finally:
-            # Stop the scheduler, then dispatch, then the poller.
             for task in reversed(tasks):
                 task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -69,6 +71,7 @@ def create_app(source=None, clock=None, background=True):
 
     app = FastAPI(title="SmartOffice", lifespan=lifespan)
 
+    # stops browsers and proxies from caching any api answer
     @app.middleware("http")
     async def private_api_responses(request, call_next):
         response = await call_next(request)
@@ -76,6 +79,7 @@ def create_app(source=None, clock=None, background=True):
             response.headers["Cache-Control"] = "private, no-store"
         return response
 
+    # these turn known errors into the same json error shape for the dashboard
     @app.exception_handler(RequestValidationError)
     async def invalid_fields(request, exc):
         return JSONResponse({"error": {"code": "invalid_fields", "message": "Invalid request parameters"}},
@@ -94,10 +98,10 @@ def create_app(source=None, clock=None, background=True):
     async def account_error(request, exc):
         return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status)
 
+    # wires each service to its routes
     accounts = Accounts(AccountRepository(database.sessions), app_secret(), **clocked)
     auth = BrowserAuth(accounts)
     devices = Devices(EventRepository(database.sessions), presence=presence, pico=pico, **clocked)
-    # The loops' single steps, so tests can run them under a fake clock.
     app.state.database, app.state.devices = database, devices
     app.state.monitor, app.state.control, app.state.scheduling = monitor, control, scheduling
     app.include_router(schedule_routes(scheduling, auth))

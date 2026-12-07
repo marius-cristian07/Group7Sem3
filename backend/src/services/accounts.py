@@ -10,6 +10,7 @@ from src.repositories.accounts import ClaimConflict
 from src.services.monitoring import UnknownDesk, desk_view
 
 
+# a sign in lasts eight hours
 SESSION_SECONDS = 8 * 60 * 60
 
 
@@ -28,6 +29,7 @@ def conflict():
     return AccountError(409, "claim_conflict", "This desk or account already has an active claim")
 
 
+# who made a request with their session and csrf token
 @dataclass(frozen=True)
 class Actor:
     user_id: UUID
@@ -40,6 +42,7 @@ class Actor:
 
 
 class Accounts:
+    # signs cookies and derives csrf tokens from the app secret
     def __init__(self, repository, secret, clock=lambda: datetime.now(UTC)):
         self.repository = repository
         self.clock = clock
@@ -49,6 +52,7 @@ class Accounts:
     def _actor(self, uid, sid, role):
         return Actor(uid, sid, role, hmac.digest(self.csrf_key, sid.bytes, "sha256").hex())
 
+    # compares the plain password in constant time then starts a session
     async def login(self, email, password):
         async with self.repository.transaction() as db:
             user = await db.credentials(email.strip().lower())
@@ -59,6 +63,7 @@ class Accounts:
             await db.start_session(sid, uid, now, now + timedelta(seconds=SESSION_SECONDS))
         return self._actor(uid, sid, user["role"]), self.signer.dumps([uid.hex, sid.hex])
 
+    # checks the cookie signature and that the session still exists
     async def restore(self, cookie):
         if not cookie:
             raise unauthenticated()
@@ -92,11 +97,12 @@ class Accounts:
             await db.save_preferences(actor.user_id, values, self.clock())
             return values
 
+    # claims or releases a desk while holding locks so two people cannot race
+    # only a fresh still desk without faults can be claimed
     async def ownership(self, actor, key, *, release=False):
         uid = actor.user_id
         try:
             async with self.repository.transaction() as db:
-                # A stable lock order serializes both kinds of race, including first claims.
                 await db.preferences(uid, lock=True)
                 desk = await db.lock_desk(key)
                 if desk is None:

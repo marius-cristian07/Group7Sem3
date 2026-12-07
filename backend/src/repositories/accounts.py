@@ -10,6 +10,7 @@ from src.repositories.reminders import ReminderQueries
 from src.repositories.models import Desk, DeskClaim, LoginSession, User
 
 
+# raised when the database refuses a second open claim
 class ClaimConflict(Exception):
     pass
 
@@ -18,6 +19,7 @@ class AccountRepository:
     def __init__(self, sessions):
         self.sessions = sessions
 
+    # one database transaction that turns database errors into simple app errors
     @asynccontextmanager
     async def transaction(self):
         try:
@@ -46,20 +48,20 @@ class AccountQueries:
         return await self._one(select(User.id.label("user_id"), User.role, User.password)
                                .where(User.email == email))
 
+    # the new sign in becomes the operator and expired sessions are cleaned up
     async def start_session(self, sid, uid, now, expires):
-        # The newest sign-in becomes the operator; the lock orders it against movement dispatch.
         await serialize(self.session)
         await self.session.execute(update(LoginSession).where(LoginSession.is_operator).values(is_operator=False))
         await self.session.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
         await self.session.execute(insert(LoginSession).values(id=sid, user_id=uid, expires_at=expires,
                                                                is_operator=True))
 
+    # the role of a session that still exists and has not expired
     async def role(self, sid, uid, now):
         return await self.session.scalar(select(User.role).join(LoginSession).where(
             LoginSession.id == sid, User.id == uid, LoginSession.expires_at > now))
 
     async def end_session(self, sid):
-        # Deleting the session also ends its operator role; no older session takes over.
         await serialize(self.session)
         await self.session.execute(delete(LoginSession).where(LoginSession.id == sid))
 
@@ -67,6 +69,7 @@ class AccountQueries:
         stmt = select(User.sit_mm, User.stand_mm, User.sit_limit_min).where(User.id == uid)
         return await self._one(stmt.with_for_update() if lock else stmt)
 
+    # new settings restart the sitting count for the desk the person holds
     async def save_preferences(self, uid, values, now):
         await self.session.execute(update(User).where(User.id == uid).values(**values))
         claim_id = await self.session.scalar(update(DeskClaim).where(DeskClaim.user_id == uid,
@@ -86,6 +89,7 @@ class AccountQueries:
         await self.session.execute(insert(DeskClaim).values(id=claim["claim_id"], desk_id=claim["desk_id"],
             claimed_at=claim["claimed_at"], user_id=uid, interpretation_started_at=claim["claimed_at"]))
 
+    # releasing a desk also ends any sitting episode on it
     async def close_claim(self, claim_id, now):
         await self.session.execute(update(DeskClaim).where(DeskClaim.id == claim_id).values(released_at=now))
         await ReminderQueries(self.session).end_episode(claim_id, "released", now)

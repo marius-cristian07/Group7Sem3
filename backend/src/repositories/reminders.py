@@ -9,8 +9,8 @@ class ReminderQueries:
     def __init__(self, session):
         self.session = session
 
+    # the claim and sitting settings of whoever holds this desk
     async def active_profile(self, desk_id):
-        # Serialize observations with release and preference changes on the claim.
         return (await self.session.execute(select(
             DeskClaim.id.label("claim_id"), DeskClaim.interpretation_started_at,
             User.sit_mm, User.stand_mm, User.sit_limit_min
@@ -30,10 +30,10 @@ class ReminderQueries:
         await self.session.flush()
 
     async def latest(self, episode_id):
-        """The episode's latest reminder."""
         return (await self.session.execute(select(Notification.__table__).where(Notification.episode_id == episode_id)
             .order_by(Notification.seq.desc()).limit(1).with_for_update())).one_or_none()
 
+    # closes the open sitting stretch and expires its unanswered reminder
     async def end_episode(self, claim_id, reason, at):
         episode = await self.open_episode(claim_id)
         if episode is None:
@@ -45,6 +45,7 @@ class ReminderQueries:
             await self.session.execute(update(Notification).where(Notification.id == reminder.id)
                                        .values(response="expired", response_at=at, expires_at=at))
 
+    # creates the next reminder for a sitting stretch
     async def issue(self, episode, seq, at, expires):
         await self.session.execute(insert(Notification).values(
             id=uuid4(), kind="sitting_reminder", episode_id=episode.id, seq=seq, created_at=at, expires_at=expires))

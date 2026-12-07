@@ -16,12 +16,14 @@ TIMEZONE = "Europe/Copenhagen"
 SETTINGS = ("weekdays", "start_local", "end_local", "raise_mm", "return_mm", "active")
 
 
+# a saved schedule in the same shape the api accepts
 def settings_of(schedule):
-    """A schedule as the API shows it. Every schedule covers all desks, in Copenhagen time."""
     return dict(scope={"all": True}, timezone=TIMEZONE, weekdays=list(schedule.weekdays),
                 **{key: getattr(schedule, key) for key in SETTINGS if key != "weekdays"})
 
 
+# turns a copenhagen clock time into utc
+# a time skipped by summer time moves to the next real minute
 def resolve(day, wall, zone):
     naive = datetime.combine(day, time.fromisoformat(wall))
     candidate = naive
@@ -32,6 +34,8 @@ def resolve(day, wall, zone):
         candidate += timedelta(minutes=1)
 
 
+# the start and end of one cleaning window
+# an end before the start means it ends the next day
 def window(day, settings):
     zone = ZoneInfo(TIMEZONE)
     start, missing = resolve(day, settings["start_local"], zone)
@@ -40,6 +44,7 @@ def window(day, settings):
     return start, end, "nonexistent_start" if missing else "adjusted_return" if adjusted else None
 
 
+# the next window that starts after the given time
 def next_window(settings, after):
     day = after.astimezone(ZoneInfo(TIMEZONE)).date()
     for offset in range(9):
@@ -51,6 +56,7 @@ def next_window(settings, after):
     raise ValueError("No matching weekday")
 
 
+# cleaning schedules and group moves built from single desk moves
 class Scheduling:
     def __init__(self, control):
         self.control = control
@@ -69,6 +75,7 @@ class Scheduling:
             return {"items": [dict(schedule_id=s.id, **settings_of(s), preview=self.preview(settings_of(s)))
                               for s in rows]}
 
+    # deletes a schedule for good while its past runs stay in the history
     async def delete(self, actor, key):
         Accounts.require_manager(actor)
         async with self.repository.transaction() as db:
@@ -94,8 +101,8 @@ class Scheduling:
                 await q.add(row)
             return dict(schedule_id=row.id, preview=preview)
 
+    # records a desk that was left out of a leg and why
     async def skip(self, db, run, actor, desk_id, leg, reason, now):
-        """Record a run member that gets no command, with its reason."""
         desk = await db.desk(desk_id)
         await db.scheduling.add(DeskCommand(
             id=uuid4(), actor_id=actor.user_id, session_id=None, client_request_id=uuid5(run.id, f"{leg}/{desk_id}"),
@@ -103,6 +110,8 @@ class Scheduling:
             target_mm=run.return_mm if leg == "return" else run.raise_mm, generation=desk["generation"],
             state="skipped" if reason in SKIPPED else "blocked", reason=reason, created_at=now, updated_at=now))
 
+    # starts the raise or the return for every desk in a run
+    # all warned desks share one warning on the pico
     async def leg(self, db, run, actor, leg, desks):
         q = db.scheduling
         now = self.clock()
@@ -111,6 +120,7 @@ class Scheduling:
         warned = False
         for desk_id in desks:
             reason = None
+            # a desk is only lowered if nothing changed it since it was raised
             if leg == "return":
                 raised = await q.leg_command(run.id, "raise", desk_id)
                 if not raised or raised.state != "completed":
@@ -140,8 +150,9 @@ class Scheduling:
             deny(422, "unknown_desk_selection")
         return desks
 
+    # a manager starts a cleaning now or a group move
+    # the same request id returns the run already made
     async def start(self, actor, key, *, schedule_id=None, group=None):
-        """Run a schedule's window now, or move a group of desks (group = desk_ids or None for all, raise_mm)."""
         Accounts.require_manager(actor)
         async with self.repository.transaction() as db:
             q = db.scheduling
@@ -169,6 +180,7 @@ class Scheduling:
                                          await self.group_desks(q, group), request=key)
             return {"run_id": run.id}
 
+    # creates a run and either starts its raise or skips every desk
     async def new_run(self, db, actor, raise_mm, return_mm, start, end, desks, schedule_id=None, request=None,
                       scheduled=None, reason=None, skip=False):
         run = CleaningRun(id=uuid4(), actor_id=actor.user_id, request_id=request, schedule_id=schedule_id,
@@ -183,6 +195,8 @@ class Scheduling:
             await self.leg(db, run, actor, "raise", desks)
         return run
 
+    # starts due schedules and lowers desks whose window has ended
+    # without a signed in manager the run is skipped
     async def tick(self):
         async with self.repository.transaction() as db:
             q = db.scheduling
@@ -202,15 +216,16 @@ class Scheduling:
                 s.next_start_at = next_window(settings, now)[0]
             for run in await q.due_returns(now):
                 run.return_pending = False
-                # A raise still waiting for its warning cannot start after the cleaning window.
                 for raised in await q.leg_commands(run.id, "raise"):
                     if raised.state in BEFORE_SEND:
                         await cancel_locked(db, raised, now, "cleaning_window_ended")
+                # after a restart or a delay a manager must confirm the return
                 if run.return_at < self.started_at or now - run.return_at > timedelta(seconds=5) or not manager:
                     run.reason = "return_decision_required"
                 else:
                     await self.leg(db, run, manager, "return", await q.run_desks(run.id))
 
+    # a manager confirms lowering the desks of a run that waited
     async def decide_return(self, actor, key):
         Accounts.require_manager(actor)
         async with self.repository.transaction() as db:
@@ -238,8 +253,8 @@ class Scheduling:
                 deny(404, "unknown_run")
             return await q.detail(run)
 
+    # cancels every desk in a group warning that has not been sent yet
     async def cancel(self, actor, key):
-        """Cancel every desk still waiting in one group warning (key: the warning's ID)."""
         Accounts.require_manager(actor)
         async with self.repository.transaction() as db:
             q = db.scheduling
@@ -256,6 +271,7 @@ class Scheduling:
                 await cancel_locked(db, row, self.clock(), "browser_cancel")
             return {"operation_id": key}
 
+    # checks the schedules once a second
     async def run(self):
         while True:
             try:

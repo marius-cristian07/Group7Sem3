@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 
+# a persons sit and stand heights and how long they may sit before a reminder
 class Preferences(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     sit_mm: int

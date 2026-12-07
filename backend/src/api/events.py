@@ -4,11 +4,13 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 
+# the dashboard tells the backend it is open and visible
 class Presence(BaseModel):
     console_id: UUID
     visible: bool
 
 
+# the dashboard confirms it showed a movement warning
 class Receipt(BaseModel):
     console_id: UUID
     operation_id: UUID | None = None
@@ -18,6 +20,7 @@ class Receipt(BaseModel):
 def routes(devices, auth):
     router = APIRouter(prefix="/api/events")
 
+    # the warnings and reminders the signed in person should see now
     @router.get("")
     async def events(actor=Depends(auth.current)):
         return await devices.snapshot(actor=actor)

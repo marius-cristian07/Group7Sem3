@@ -6,12 +6,13 @@ from src.services.desk_control import BEFORE_SEND, cancel_locked, command_receip
 from src.services.presence import Presence
 
 
+# compares secrets in constant time so timing gives nothing away
 def same(given, expected):
     return given is not None and expected is not None and compare_digest(given.encode(), expected.encode())
 
 
+# handles the pico and the dashboards answering warnings and reminders
 class Devices:
-    """The shared Pico and the dashboards' warning panels."""
 
     def __init__(self, repository, clock=lambda: datetime.now(UTC), presence=None, pico=None):
         self.repository = repository
@@ -28,14 +29,16 @@ class Devices:
         self.presence.device_seen(self.pico.device_id, now)
         return {"server_time": now}
 
+    # a dashboard tab says it is visible or that it was closed
     async def console(self, actor, cid, visible):
         if visible:
             self.presence.console_seen(actor.session_id, cid, self.clock())
         else:
             self.presence.console_closed(actor.session_id, cid)
 
+    # the open warnings and reminders with how long each has left
+    # warnings come before reminders
     async def snapshot(self, actor=None):
-        """What the Pico (no actor) or a dashboard shows now."""
         now = self.clock()
         owner = actor.user_id if actor and actor.role == "employee" else None
         async with self.repository.transaction() as db:
@@ -54,8 +57,9 @@ class Devices:
             items.sort(key=lambda item: item["kind"] != "movement_warning")
             return {"server_time": now, "items": items}
 
+    # handles an answer to a warning or reminder
+    # the pico may cancel or answer reminders and dashboards only confirm they showed a warning
     async def respond(self, eid, action, actor=None, cid=None, command=None, operation=None):
-        """The Pico (no actor) or a dashboard confirms, cancels, acknowledges or snoozes a notification."""
         async with self.repository.transaction() as db:
             await db.lock_delivery()
             note = await db.lock(eid)
@@ -101,8 +105,8 @@ class Devices:
                 deny(409, "invalid_action")
             return {"event_id": eid, "result": action}
 
+    # the same for a group warning which covers several desks at once
     async def _operation(self, db, note, action, now, actor, cid, operation):
-        """A response to a group warning: one warning, one cancel, for every desk in the leg."""
         members = await db.scheduling.members(note.run_id, note.leg)
         session = members[0].session_id if members else None
         if actor and (actor.role != "manager" or actor.session_id != session or operation != note.id

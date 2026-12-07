@@ -10,14 +10,18 @@ from src.services.accounts import AccountError, Accounts
 from src.services.ergonomics import FRESH_FOR, classify
 from src.services.presence import Presence
 
+# the pico and dashboard have thirty seconds to show a warning
+# then people get ten seconds to cancel and the desk thirty five to arrive
 RECEIPT_LIMIT = timedelta(seconds=30)
 COUNTDOWN = timedelta(seconds=10)
 SETTLE_LIMIT = timedelta(seconds=35)
 BEFORE_SEND = ("warning", "countdown")
 STATIONARY = ("seated", "standing")
+# desk stamps that mean something happened to the desk
 EVIDENCE = ("last_activity_at", "last_fault_at", "last_gap_at")
 
 
+# stops the request with an error code and a readable message made from it
 def deny(status, code):
     raise AccountError(status, code, code.replace("_", " ").capitalize())
 
@@ -26,6 +30,7 @@ def recent(stamp, now, limit):
     return stamp is not None and timedelta(0) <= now - stamp < limit
 
 
+# the desk state now treating an old reading as stale
 def posture(desk, now):
     if desk["continuity"] != "fresh":
         return desk["continuity"]
@@ -34,9 +39,8 @@ def posture(desk, now):
     return classify(desk, "fresh")
 
 
+# true if the desk moved failed or lost track after the given time
 def disturbed_since(desk, moment):
-    """Anything but a still, fresh desk with unchanged readings since `moment`: any of the
-    desk's safety timestamps (`EVIDENCE`) after it."""
     return any(desk[key] is not None and desk[key] > moment for key in EVIDENCE)
 
 
@@ -44,6 +48,7 @@ def fault_reason(desk):
     return "observed_collision" if desk["source_status"] == "Collision" or desk["anti_collision"] else "observed_fault"
 
 
+# the move as the api returns it including when each screen showed the warning
 def public(cmd, warning=None):
     fields = ("desk_id", "target_mm", "accepted_mm", "source", "state", "reason", "created_at", "updated_at",
               "warned_at", "cancel_until", "reserved_at", "accepted_at", "settled_at")
@@ -52,9 +57,8 @@ def public(cmd, warning=None):
             "dashboard_receipt_at": warning.dashboard_delivered_at if warning else None}
 
 
-# The movement state machine: every allowed move, in one place. Any other move is a bug and is refused,
-# so the transaction rolls back. countdown -> dispatch_reserved is made only by reserve_if_due, the one
-# grant to send; reviewed, completed, failed, cancelled, blocked and no_op are final.
+# which state a move may go to next
+# anything not listed here is refused
 TRANSITIONS = {
     "warning": {"countdown", "cancelled", "blocked"},
     "countdown": {"dispatch_reserved", "cancelled", "blocked", "no_op"},
@@ -73,6 +77,7 @@ async def transition(db, cmd, state, now, reason=None):
         await db.close_warnings(cmd, now)
 
 
+# a move can only be cancelled before it is sent to the desk
 async def cancel_locked(db, cmd, now, reason):
     if cmd.state == "cancelled":
         return
@@ -81,8 +86,9 @@ async def cancel_locked(db, cmd, now, reason):
     await transition(db, cmd, "cancelled", now, reason)
 
 
+# records that the pico or dashboard showed the warning
+# once both have shown it the ten second countdown starts
 async def command_receipt(db, cmd, warning, now, actor, cid, presence):
-    """The Pico (no actor) or a dashboard showed this command's warning."""
     if cmd.state not in BEFORE_SEND:
         deny(409, "command_closed")
     if cmd.state == "warning" and now >= cmd.warned_at + RECEIPT_LIMIT:
@@ -97,6 +103,8 @@ async def command_receipt(db, cmd, warning, now, actor, cid, presence):
         await transition(db, cmd, "countdown", now)
 
 
+# runs every desk move as a small state machine
+# warning then countdown then sending then moving then a final result
 class DeskControl:
     def __init__(self, repository, adapter, clock=lambda: datetime.now(UTC), presence=None, pico=None):
         self.repository = repository
@@ -106,13 +114,14 @@ class DeskControl:
         self.pico = pico or PicoSettings("physical", None, None)
 
     def device_lease(self):
-        """The configured Pico's connection, or None if no Pico is configured."""
         return self.presence.device(self.pico.device_id) if self.pico.configured else None
 
     async def create(self, actor, key, target, request_id):
         async with self.repository.transaction() as db:
             return await self.create_locked(db, actor, key, target, request_id)
 
+    # checks who may move the desk and if it is safe then creates the move
+    # the same request id returns the same move instead of a new one
     async def create_locked(self, db, actor, key, target, request_id, run=None, leg=None):
         role = await db.actor_lock(actor.user_id)
         cmd = await db.replay(actor.user_id, request_id)
@@ -138,6 +147,7 @@ class DeskControl:
         now = self.clock()
         status = posture(desk, now)
         state, reason = "warning", None
+        # a desk that is moving faulty or not answering is never moved
         if status not in STATIONARY:
             state, reason = "blocked", status
         elif target == desk["height_mm"]:
@@ -158,6 +168,7 @@ class DeskControl:
         db.record(cmd)
         return public(cmd, await db.warning(cmd))
 
+    # employees can only see and cancel moves on the desk they hold
     async def _authorized(self, db, actor, key):
         cmd = await db.lock(key)
         if not cmd:
@@ -191,12 +202,14 @@ class DeskControl:
             await cancel_locked(db, cmd, self.clock(), "browser_cancel")
             return public(cmd, await db.warning(cmd))
 
+    # true when the desk has stood still at one height for two readings after the move
     @staticmethod
     def _stable(cmd, desk, now):
         previous = desk["prior_stationary_at"]
         return (posture(desk, now) in STATIONARY and recent(previous, now, FRESH_FOR)
                 and cmd.updated_at < previous < desk["last_seen_at"])
 
+    # a manager closes an uncertain move after checking the desk stands still
     async def reconcile(self, actor, key, note):
         Accounts.require_manager(actor)
         if not note.strip():
@@ -213,6 +226,8 @@ class DeskControl:
             await transition(db, cmd, "reviewed", now, "manager_reconciled")
             return public(cmd, await db.warning(cmd))
 
+    # the safety checks run again just before sending
+    # returns why the move must stop or nothing when it may go on
     async def _interlock(self, db, cmd, desk):
         if not await db.operator_valid(cmd.session_id, self.clock()):
             return "active_user_changed"
@@ -226,7 +241,7 @@ class DeskControl:
         confirmer = self.presence.confirmer(cmd.id)
         console_session = confirmer and await db.console_session_valid(confirmer[0], self.clock(), cmd.actor_id)
         lease = self.device_lease()
-        now = self.clock()  # Read after lock acquisition and immediately before the decision.
+        now = self.clock()
         status = posture(desk, now)
         if status not in STATIONARY:
             return status
@@ -253,9 +268,9 @@ class DeskControl:
             return "dispatch_window_expired"
         return None
 
+    # watches a sent move until the desk arrives fails or the result is unclear
     async def _moving(self, db, cmd, desk):
         now = self.clock()
-        # What happened since the move was reserved, earliest first; a fault wins a tie.
         lost = sorted((stamp, order, outcome) for order, (stamp, outcome) in enumerate(
             ((desk["last_fault_at"], "failed"), (desk["last_gap_at"], "uncertain")))
             if stamp is not None and stamp > cmd.reserved_at)
@@ -276,6 +291,8 @@ class DeskControl:
             cmd.settled_at = desk["last_seen_at"]
             await transition(db, cmd, "completed", now, "observed_at_target")
 
+    # moves one command forward by one step
+    # returns true when it is ready to be sent to the desk
     async def advance(self, key):
         async with self.repository.transaction() as db:
             cmd = await db.lock(key)
@@ -301,6 +318,8 @@ class DeskControl:
                     return await db.reserve_if_due(cmd, now)
             return False
 
+    # checks everything once more then tells the simulator to move the desk
+    # if the answer is unclear the move becomes uncertain instead of guessing
     async def _send_reserved(self, key):
         async with self.repository.transaction() as db:
             cmd = await db.lock(key)
@@ -314,8 +333,6 @@ class DeskControl:
             if cmd.target_mm == desk["height_mm"]:
                 await transition(db, cmd, "no_op", self.clock(), "already_at_target")
                 return
-            # The reservation is already durable. Hold the operator and desk locks
-            # through the bounded PUT so a new login cannot overtake the final check.
             target = cmd.target_mm
             try:
                 accepted = await self.adapter.set_target_mm(cmd.desk_id, target)
@@ -334,9 +351,9 @@ class DeskControl:
             ids = await db.active_ids()
         for key in ids:
             if await self.advance(key):
-                # Only this invocation observed its own reservation commit succeed.
                 await self._send_reserved(key)
 
+    # checks all active moves four times a second
     async def run(self):
         while True:
             try:

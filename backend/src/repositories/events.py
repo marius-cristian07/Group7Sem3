@@ -28,6 +28,7 @@ class EventQueries:
         self.commands = CommandQueries(session)
         self.scheduling = self.commands.scheduling
 
+    # only one pico or dashboard answer is handled at a time
     async def lock_delivery(self):
         await serialize(self.session)
 
@@ -35,8 +36,8 @@ class EventQueries:
         return await self.session.scalar(select(Notification).where(Notification.id == notification_id)
                                          .with_for_update())
 
+    # sitting reminders that belong to the operator who holds the pico
     def operator_reminders(self, now):
-        """Reminders whose claimant is the operator: only those reach the shared Pico."""
         return (select(Notification.id).join(SittingEpisode, SittingEpisode.id == Notification.episode_id)
                 .join(DeskClaim, DeskClaim.id == SittingEpisode.claim_id)
                 .join(LoginSession, LoginSession.user_id == DeskClaim.user_id)
@@ -46,6 +47,8 @@ class EventQueries:
         return await self.session.scalar(
             self.operator_reminders(now).where(Notification.id == notification_id)) is not None
 
+    # warnings and reminders still waiting for an answer
+    # the pico sees the operators reminders and dashboards only see warnings
     async def active(self, now, pico, owner=None):
         stmt = select(Notification).where(Notification.expires_at > now, Notification.response.is_(None))
         if pico:
@@ -53,16 +56,17 @@ class EventQueries:
         else:
             stmt = stmt.where(Notification.kind == "movement_warning")
         if owner is not None:
-            # Employees see the warnings for personal moves on the desk they hold.
             stmt = (stmt.join(DeskCommand, DeskCommand.id == Notification.command_id)
                     .join(DeskClaim, DeskClaim.desk_id == DeskCommand.desk_id)
                     .where(DeskClaim.user_id == owner, DeskClaim.released_at.is_(None)))
         return list(await self.session.scalars(stmt.order_by(Notification.created_at, Notification.id)))
 
+    # what a single desk warning should show
     async def command_info(self, notification):
         cmd = await self.session.get(DeskCommand, notification.command_id)
         return cmd.desk_id, {"target_mm": cmd.target_mm, "phase": cmd.state, "cancel_until": cmd.cancel_until}
 
+    # what a group warning should show with every desk in it
     async def operation_info(self, notification):
         rows = (await self.session.execute(select(DeskCommand.id, DeskCommand.desk_id, Desk.name, DeskCommand.target_mm,
             DeskCommand.cancel_until).join(Desk, Desk.id == DeskCommand.desk_id).where(

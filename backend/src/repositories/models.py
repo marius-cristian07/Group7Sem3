@@ -1,4 +1,3 @@
-"""The database schema: all eleven tables."""
 from datetime import datetime
 from uuid import UUID
 
@@ -6,12 +5,16 @@ from sqlalchemy import (ARRAY, BigInteger, CheckConstraint, DateTime, ForeignKey
                         UniqueConstraint, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+# every time is stored with its time zone
 Stamp = DateTime(timezone=True)
+# all states a desk move can be in
+# the active ones still hold the desk so no second move can start
 COMMAND_STATES = ("warning", "countdown", "dispatch_reserved", "moving", "uncertain", "completed",
                   "failed", "cancelled", "blocked", "no_op", "reviewed", "skipped")
 ACTIVE_STATES = ("warning", "countdown", "dispatch_reserved", "moving", "uncertain")
 
 
+# builds a check that a column holds one of the given words
 def one_of(column, values):
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
 
@@ -20,19 +23,19 @@ class Base(DeclarativeBase):
     pass
 
 
+# one desk with its place on the floor plan and its latest reading
 class Desk(Base):
     __tablename__ = "desks"
     __table_args__ = (
         UniqueConstraint("x", "y", name="uq_desks_grid"),
         CheckConstraint(one_of("continuity", ("unknown", "fresh", "stale", "offline")), name="ck_desks_continuity"),
     )
-    id: Mapped[str] = mapped_column(primary_key=True)  # the simulator's desk ID
+    id: Mapped[str] = mapped_column(primary_key=True)
     name: Mapped[str]
     x: Mapped[int]
     y: Mapped[int]
     min_mm: Mapped[int]
     max_mm: Mapped[int]
-    # The latest reading.
     height_mm: Mapped[int | None]
     speed_mm_s: Mapped[int | None]
     source_status: Mapped[str | None]
@@ -42,23 +45,25 @@ class Desk(Base):
     anti_collision: Mapped[bool | None]
     activations: Mapped[int | None]
     sit_stand_count: Mapped[int | None]
-    generation: Mapped[int]  # goes up when the simulator's counters go down (a reset)
+    # goes up when the desk counters drop which means the simulator was reset
+    generation: Mapped[int]
+    # fresh stale offline or unknown depending on how recently the desk answered
     continuity: Mapped[str]
     last_seen_at: Mapped[datetime | None] = mapped_column(Stamp)
-    read_started_at: Mapped[datetime | None] = mapped_column(Stamp)       # a move completes only on a later reading
-    prior_stationary_at: Mapped[datetime | None] = mapped_column(Stamp)   # the reading before, if still at the same height
-    # Movement safety evidence, in place of a stored reading history. The poller updates these with the
-    # reading; the move and cleaning-return checks compare them with the command's own timestamps.
-    last_activity_at: Mapped[datetime | None] = mapped_column(Stamp)  # values changed, or moving or in error
-    last_fault_at: Mapped[datetime | None] = mapped_column(Stamp)     # in error
-    last_gap_at: Mapped[datetime | None] = mapped_column(Stamp)       # stale, offline, unknown or reset
-    last_lost_at: Mapped[datetime | None] = mapped_column(Stamp)      # offline or unknown
+    read_started_at: Mapped[datetime | None] = mapped_column(Stamp)
+    prior_stationary_at: Mapped[datetime | None] = mapped_column(Stamp)
+    # when the desk last moved failed or had a gap
+    # used to tell if a cleaning return would undo someone elses change
+    last_activity_at: Mapped[datetime | None] = mapped_column(Stamp)
+    last_fault_at: Mapped[datetime | None] = mapped_column(Stamp)
+    last_gap_at: Mapped[datetime | None] = mapped_column(Stamp)
+    last_lost_at: Mapped[datetime | None] = mapped_column(Stamp)
 
 
+# each error a desk reported stored once even if it is read many times
 class DeskError(Base):
     __tablename__ = "desk_errors"
     __table_args__ = (Index("ix_desk_errors_observed", "first_observed_at"),)
-    # The natural key de-duplicates errors the simulator reports again on every reading.
     desk_id: Mapped[str] = mapped_column(ForeignKey("desks.id"), primary_key=True)
     generation: Mapped[int] = mapped_column(primary_key=True)
     source_time_s: Mapped[int] = mapped_column(primary_key=True)
@@ -66,6 +71,7 @@ class DeskError(Base):
     first_observed_at: Mapped[datetime] = mapped_column(Stamp)
 
 
+# an account with a plain text password and its sit and stand settings
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (
@@ -76,17 +82,18 @@ class User(Base):
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True)
-    password: Mapped[str]  # plain text on purpose: a local demo
+    password: Mapped[str]
     role: Mapped[str]
     sit_mm: Mapped[int] = mapped_column(server_default="720")
     stand_mm: Mapped[int] = mapped_column(server_default="1150")
     sit_limit_min: Mapped[int] = mapped_column(server_default="45")
 
 
+# a signed in browser
+# the newest sign in is the operator who answers the shared pico
 class LoginSession(Base):
     __tablename__ = "login_sessions"
     __table_args__ = (
-        # The operator is the most recent sign-in; there is at most one.
         Index("uq_login_sessions_operator", "is_operator", unique=True, postgresql_where=text("is_operator")),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -95,6 +102,8 @@ class LoginSession(Base):
     is_operator: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
+# a person using a desk
+# a desk and a person can each have only one open claim
 class DeskClaim(Base):
     __tablename__ = "desk_claims"
     __table_args__ = (
@@ -105,11 +114,12 @@ class DeskClaim(Base):
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     desk_id: Mapped[str] = mapped_column(ForeignKey("desks.id"))
     claimed_at: Mapped[datetime] = mapped_column(Stamp)
-    # Readings taken before this moment are not interpreted under the claimant's current preferences.
+    # sitting time only counts from here so new settings start a fresh count
     interpretation_started_at: Mapped[datetime] = mapped_column(Stamp)
     released_at: Mapped[datetime | None] = mapped_column(Stamp)
 
 
+# one stretch of sitting at a claimed desk used for reminders
 class SittingEpisode(Base):
     __tablename__ = "sitting_episodes"
     __table_args__ = (
@@ -123,6 +133,7 @@ class SittingEpisode(Base):
     end_reason: Mapped[str | None]
 
 
+# a weekly cleaning window in copenhagen time
 class Schedule(Base):
     __tablename__ = "schedules"
     __table_args__ = (
@@ -133,7 +144,7 @@ class Schedule(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     creator_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     weekdays: Mapped[list[int]] = mapped_column(ARRAY(SmallInteger))
-    start_local: Mapped[str]  # "HH:MM" in Europe/Copenhagen
+    start_local: Mapped[str]
     end_local: Mapped[str]
     raise_mm: Mapped[int]
     return_mm: Mapped[int]
@@ -141,8 +152,8 @@ class Schedule(Base):
     next_start_at: Mapped[datetime] = mapped_column(Stamp)
 
 
+# one cleaning or group move with its raise and optional return
 class CleaningRun(Base):
-    """One cleaning window (scheduled or Run now) or one group move (no schedule, no return)."""
     __tablename__ = "cleaning_runs"
     __table_args__ = (UniqueConstraint("schedule_id", "scheduled_at"), UniqueConstraint("actor_id", "request_id"))
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -152,12 +163,14 @@ class CleaningRun(Base):
     scheduled_at: Mapped[datetime | None] = mapped_column(Stamp)
     start_at: Mapped[datetime] = mapped_column(Stamp)
     return_at: Mapped[datetime | None] = mapped_column(Stamp)
-    raise_mm: Mapped[int]               # copied: the schedule can be edited during the run
+    raise_mm: Mapped[int]
     return_mm: Mapped[int | None]
     reason: Mapped[str | None]
     return_pending: Mapped[bool]
 
 
+# one move of one desk from warning to its final result
+# the partial index allows only one active move per desk
 class DeskCommand(Base):
     __tablename__ = "desk_commands"
     __table_args__ = (
@@ -169,16 +182,15 @@ class DeskCommand(Base):
         CheckConstraint(one_of("source", ("personal", "manager")), name="ck_desk_commands_source"),
         CheckConstraint(one_of("leg", ("raise", "return")), name="ck_desk_commands_leg"),
         CheckConstraint("(run_id IS NULL) = (leg IS NULL)", name="ck_desk_commands_run_leg"),
-        # A run member skipped or refused before a command could be made has no session.
         CheckConstraint("session_id IS NOT NULL OR (run_id IS NOT NULL AND state IN ('skipped', 'blocked'))",
                         name="ck_desk_commands_session"),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
-    session_id: Mapped[UUID | None]  # the operator session that created it; it must still be the operator to send
+    session_id: Mapped[UUID | None]
     client_request_id: Mapped[UUID]
     desk_id: Mapped[str] = mapped_column(ForeignKey("desks.id"))
-    claim_id: Mapped[UUID | None] = mapped_column(ForeignKey("desk_claims.id"))  # the desk's claim when created
+    claim_id: Mapped[UUID | None] = mapped_column(ForeignKey("desk_claims.id"))
     run_id: Mapped[UUID | None] = mapped_column(ForeignKey("cleaning_runs.id"))
     leg: Mapped[str | None]
     source: Mapped[str]
@@ -198,6 +210,7 @@ class DeskCommand(Base):
     review_note: Mapped[str | None]
 
 
+# every state a move went through and when
 class CommandTransition(Base):
     __tablename__ = "command_history"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -207,8 +220,9 @@ class CommandTransition(Base):
     reason: Mapped[str | None]
 
 
+# a movement warning or sitting reminder shown on the pico and dashboard
+# each belongs to exactly one move cleaning leg or sitting episode
 class Notification(Base):
-    """A movement warning or a sitting reminder, shown on the Pico and (warnings) the dashboard."""
     __tablename__ = "notifications"
     __table_args__ = (
         UniqueConstraint("episode_id", "seq", name="uq_notifications_reminder"),
@@ -226,10 +240,10 @@ class Notification(Base):
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     kind: Mapped[str]
-    command_id: Mapped[UUID | None] = mapped_column(ForeignKey("desk_commands.id"))       # a personal move
-    run_id: Mapped[UUID | None] = mapped_column(ForeignKey("cleaning_runs.id"))           # one leg of a run
+    command_id: Mapped[UUID | None] = mapped_column(ForeignKey("desk_commands.id"))
+    run_id: Mapped[UUID | None] = mapped_column(ForeignKey("cleaning_runs.id"))
     leg: Mapped[str | None]
-    episode_id: Mapped[UUID | None] = mapped_column(ForeignKey("sitting_episodes.id"))    # one reminder
+    episode_id: Mapped[UUID | None] = mapped_column(ForeignKey("sitting_episodes.id"))
     seq: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(Stamp)
     expires_at: Mapped[datetime] = mapped_column(Stamp, index=True)

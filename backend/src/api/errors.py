@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 
+# one error code a desk reported with the desk clock time it gave
 class DeskErrorView(BaseModel):
     desk_id: str
     generation: int
@@ -19,6 +20,7 @@ class ErrorList(BaseModel):
 def routes(monitor, auth):
     router = APIRouter(prefix="/api")
 
+    # managers only and newest first optionally for one desk
     @router.get("/errors", response_model=ErrorList, dependencies=[Depends(auth.manager)])
     async def errors(desk_id: str | None = None, limit: int = Query(50, ge=1, le=200)):
         return await monitor.errors(desk_id, limit)

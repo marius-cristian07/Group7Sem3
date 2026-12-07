@@ -4,6 +4,7 @@ import os
 from sqlalchemy import URL
 
 
+# builds the postgres address from the database settings in the environment
 def database_url() -> URL:
     return URL.create(
         "postgresql+psycopg",
@@ -15,7 +16,8 @@ def database_url() -> URL:
     )
 
 
-# Committed development defaults (compose.yaml uses the same values). Never valid with ENV=production.
+# development defaults that are also in compose
+# the backend refuses them when env is production
 DEV_APP_SECRET = "dev-only-app-secret-not-for-production-0000"
 DEV_PICO_TOKEN = "dev-only-pico-token-not-for-production-000"
 
@@ -24,8 +26,8 @@ def production() -> bool:
     return os.environ.get("ENV", "development") == "production"
 
 
+# the key that signs session cookies and csrf tokens
 def app_secret() -> str:
-    """The key that signs sessions and CSRF tokens."""
     secret = os.environ.get("APP_SECRET", "")
     if not secret:
         raise ValueError("Set APP_SECRET")
@@ -34,10 +36,11 @@ def app_secret() -> str:
     return secret
 
 
+# the one shared pico read from the environment
+# mock means the mock pico container and physical means the usb bridge
 @dataclass(frozen=True)
 class PicoSettings:
-    """The single shared Pico. Its ID and token come from .env; there is no device table."""
-    mode: str                # "physical" or "mock"
+    mode: str
     device_id: str | None
     token: str | None
 
@@ -46,6 +49,7 @@ class PicoSettings:
         return self.device_id is not None
 
 
+# reads and checks the pico settings so a bad setup stops the backend at start
 def pico_settings() -> PicoSettings:
     mode = os.environ.get("PICO_MODE", "physical")
     if mode not in ("physical", "mock"):

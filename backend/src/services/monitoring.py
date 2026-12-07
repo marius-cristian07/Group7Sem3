@@ -10,16 +10,20 @@ from src.services.ergonomics import FLAGS, FRESH_FOR, active_fault, classify, ob
 logger = logging.getLogger("uvicorn.error")
 COUNTERS = ("activations", "sit_stand_count")
 FIELDS = ("height_mm", "speed_mm_s", "source_status", *FLAGS, *COUNTERS)
+# query columns used to build the view but not sent to the browser
 HIDDEN = ("claimant", "viewer_has_claim", "sit_mm", "stand_mm", "started_at", "seq", "response", "delivered_at",
           "latest_command_id")
 
 
+# a fresh desk turns stale when it has not answered for five seconds
 def continuity_at(row, now):
     if row["continuity"] == "fresh" and now - row["last_seen_at"] >= FRESH_FOR:
         return "stale"
     return row["continuity"]
 
 
+# turns a database row into what the dashboard shows for one desk
+# the sit or stand line is halfway between the claimants two heights
 def desk_view(row, now, viewer=None, warning_device=None, warning_device_online=False):
     continuity = continuity_at(row, now)
     claimant = row.get("claimant")
@@ -40,9 +44,8 @@ def desk_view(row, now, viewer=None, warning_device=None, warning_device_online=
                 available_to_claim=actionable and not claimant and not row.get("viewer_has_claim"))
 
 
+# stamps when the desk moved failed or lost track so later moves can tell
 def evidence(row, values, status, reset, at):
-    """What this fresh reading adds to the movement safety evidence: the `last_*_at`
-    timestamps on the desk row."""
     found = {}
     if any(row[k] != v for k, v in values.items()) or status in ("moving", "error"):
         found["last_activity_at"] = at
@@ -57,6 +60,7 @@ class UnknownDesk(Exception):
     pass
 
 
+# reads every desk from the simulator about once a second and stores it
 class Monitoring:
     def __init__(self, source, desks, clock=lambda: datetime.now(UTC), monotonic=time.monotonic,
                  presence=None, pico=None):
@@ -71,6 +75,7 @@ class Monitoring:
         self.diagnostic = None
         self.retry = {}
 
+    # waits longer after each failure up to five seconds
     def _backoff(self, key):
         previous, _ = self.retry.get(key, (0, 0))
         delay = min(5, max(1, previous * 2))
@@ -98,13 +103,13 @@ class Monitoring:
         if row["continuity"] != "offline":
             await self._transition(row["desk_id"], "offline", at)
 
+    # saves a reading
+    # counters going down means the simulator restarted so the generation goes up
     async def _record(self, row, snapshot, at, read_started):
-        # A replacement sample arriving exactly at the boundary proves continuity.
         if row["last_seen_at"] is not None and at - row["last_seen_at"] > FRESH_FOR:
             await self._expire(row, at)
         values = {f: getattr(snapshot, f) for f in FIELDS}
         status = classify(values, "fresh")
-        # Counters going down mean the simulator was reset: its error times start again.
         reset = any(row[k] is not None and values[k] < row[k] for k in COUNTERS)
         previous = None
         if (not reset and status in ("seated", "standing") and classify(row, row["continuity"]) in ("seated", "standing")
@@ -115,6 +120,7 @@ class Monitoring:
                                       previous, found) as db:
             await observe_sitting(db, snapshot.desk_id, at, values)
 
+    # reads one desk and marks it offline if the simulator no longer has it
     async def _read(self, row, slots):
         key = row["desk_id"]
         async with slots:
@@ -136,6 +142,7 @@ class Monitoring:
             await self._record(row, snapshot, self.clock(), read_started)
             return None
 
+    # one round that lists the desks then reads two at a time
     async def _cycle(self):
         ids = None
         if self._due(None):
@@ -162,7 +169,6 @@ class Monitoring:
                 self.retry.pop(row["desk_id"], None)
                 await self._offline(row, self.last_discovery)
         slots = asyncio.Semaphore(2)
-        # Finish all tasks before leaving the cycle, including on a storage failure.
         results = await asyncio.gather(*(self._read(row, slots) for row in online), return_exceptions=True)
         for result in results:
             if isinstance(result, BaseException):
@@ -180,12 +186,14 @@ class Monitoring:
         except StorageError as exc:
             self._health(str(exc))
 
+    # polls once a second for as long as the backend runs
     async def run(self):
         while True:
             start = self.monotonic()
             await self.poll_once()
             await asyncio.sleep(max(0, 1 - (self.monotonic() - start)))
 
+    # which pico warns about moves and whether it is online now
     def _device(self, now):
         if self.pico is None or not self.pico.configured:
             return dict(warning_device=None, warning_device_online=False)

@@ -1,17 +1,11 @@
-"""Who is connected right now: the shared Pico and each open dashboard.
-
-The backend runs one worker, so this lives in memory. Losing it can only block
-movement, never allow it: after a restart every lease starts again, so a warning
-that was confirmed before the restart no longer proves that the device or the
-dashboard stayed connected, and its move is blocked instead of sent.
-"""
 from datetime import timedelta
 
+# something counts as present if it checked in within six seconds
 LEASE = timedelta(seconds=6)
 
 
+# tracks when something last checked in and since when it has been there without a break
 class Lease:
-    """A connection that renews itself with a heartbeat at least every six seconds."""
 
     def __init__(self):
         self.seen_at = None
@@ -26,15 +20,16 @@ class Lease:
         return self.seen_at is not None and timedelta(0) <= now - self.seen_at < LEASE
 
     def unbroken_since(self, moment, now):
-        """True if the connection has been up, without a gap, since `moment`."""
         return self.live(now) and self.started_at <= moment
 
 
+# kept in memory only
+# which picos and dashboard tabs are open and who confirmed each warning
 class Presence:
     def __init__(self):
-        self.devices = {}        # device_id -> Lease
-        self.consoles = {}       # (session_id, console_id) -> Lease
-        self.confirmed_by = {}   # command_id -> (session_id, console_id) of the dashboard that showed its warning
+        self.devices = {}
+        self.consoles = {}
+        self.confirmed_by = {}
 
     def device_seen(self, device_id, now):
         self.devices.setdefault(device_id, Lease()).renew(now)

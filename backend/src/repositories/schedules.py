@@ -3,19 +3,20 @@ from sqlalchemy import delete, or_, select, update
 from src.repositories.models import (CleaningRun, Desk, DeskClaim, DeskCommand, LoginSession, Notification, Schedule,
                                      User)
 
+# reasons a cleaning leg was skipped rather than failed
 SKIPPED = {"intervening_change", "raise_not_completed", "missed_raise", "nonexistent_start", "manager_unavailable"}
 
 
+# the newest signed in session that has not expired
 async def current_operator(session, now):
-    """The most recent sign-in, if it has not expired. There is no fallback to an older one."""
     return (await session.execute(select(LoginSession.id.label("session_id"), User.id.label("user_id"), User.role)
         .join(User, User.id == LoginSession.user_id)
         .where(LoginSession.is_operator, LoginSession.expires_at > now))).one_or_none()
 
 
+# true when something changed the desk after the cleaning raised it
+# then lowering it again could undo a persons own choice
 async def superseded(session, raised, returning=None):
-    """Has anything touched the desk since its raise settled? Then it is not returned: a later command, a claim
-    change, a new generation, or activity, a fault or a lost connection after `settled_at`."""
     later = select(DeskCommand.id).where(DeskCommand.desk_id == raised.desk_id,
                                          DeskCommand.created_at > raised.created_at,
                                          DeskCommand.session_id.is_not(None))
@@ -36,16 +37,15 @@ async def superseded(session, raised, returning=None):
                                          Desk.last_lost_at).where(Desk.id == raised.desk_id))).one()
     if desk.generation != raised.generation:
         return True
-    # A stale gap alone does not count: the first reading after it is compared with the last one
-    # before it, and the activation counter shows an unobserved out-and-back move.
     return any(stamp is not None and stamp > raised.settled_at
                for stamp in (desk.last_activity_at, desk.last_fault_at, desk.last_lost_at))
 
 
+# how one raise or return of one desk turned out
 def leg_result(cmd):
     if cmd is None:
         return {"command_id": None, "state": "pending", "reason": None}
-    if cmd.session_id is None:  # skipped or refused before a command could be made
+    if cmd.session_id is None:
         return {"command_id": None, "state": cmd.state, "reason": cmd.reason}
     return {"command_id": cmd.id, "state": cmd.state, "reason": cmd.reason,
             "accepted_mm": cmd.accepted_mm, "settled_at": cmd.settled_at}
@@ -62,8 +62,8 @@ class SchedulingQueries:
         self.session.add(row)
         await self.session.flush()
 
+    # past runs keep their history but lose the link to the deleted schedule
     async def delete_schedule(self, key):
-        # Its runs stay in the history: they copied the heights they need when they started.
         await self.session.execute(update(CleaningRun).where(CleaningRun.schedule_id == key).values(schedule_id=None))
         await self.session.execute(delete(Schedule).where(Schedule.id == key))
 
@@ -92,7 +92,6 @@ class SchedulingQueries:
         return list(await self.session.scalars(query))
 
     async def run_desks(self, run_id):
-        """The desks in a run: every one has a raise command, even if it was skipped."""
         return list(await self.session.scalars(select(DeskCommand.desk_id).where(
             DeskCommand.run_id == run_id, DeskCommand.leg == "raise").order_by(DeskCommand.desk_id)))
 
@@ -104,10 +103,11 @@ class SchedulingQueries:
         return list(await self.session.scalars(select(DeskCommand).where(
             DeskCommand.run_id == run_id, DeskCommand.leg == leg).order_by(DeskCommand.desk_id).with_for_update()))
 
+    # the desks in a leg that were actually warned
     async def members(self, run_id, leg):
-        """The commands that were part of the leg's warning."""
         return [cmd for cmd in await self.leg_commands(run_id, leg) if cmd.warned_at is not None]
 
+    # a cleaning run with the raise and return result for each desk
     async def detail(self, run):
         rows = []
         for desk_id in await self.run_desks(run.id):

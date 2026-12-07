@@ -10,6 +10,7 @@ from src.config import database_url
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
 
+# one connection pool for the whole backend
 class Database:
     def __init__(self):
         self.engine = create_async_engine(
@@ -17,10 +18,11 @@ class Database:
             connect_args={"connect_timeout": 3},
         )
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        # the newest migration so the ready check can compare against it
         self.head = ScriptDirectory(str(MIGRATIONS)).get_current_head()
 
+    # ready means postgres answers and has run the newest migration
     async def ready(self):
-        """PostgreSQL answers and the schema is at the newest migration."""
         try:
             async with self.sessions() as session:
                 await session.execute(text("SELECT 1"))
